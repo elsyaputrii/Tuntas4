@@ -118,9 +118,6 @@ export const stafApi = {
   getDaftarUnit: () =>
     apiFetch("/staf/daftar-unit"),
 
-  // Tambah data laporan manual → langsung terdistribusi ke unit tujuan
-  tambahLaporanManual: (formData: FormData) =>
-    apiFetch("/staf/laporan/tambah", { method: "POST", body: formData }),
 
   distribusiLaporan: (body: { id_laporan: number; unit_tujuan: string[] }) =>
     apiFetch("/staf/boxing", {
