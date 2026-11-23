@@ -679,7 +679,7 @@ export default function KaP4MReviewTable() {
                 </option>
                 <option value="ditindaklanjuti">Tindak Lanjut</option>
                 <option value="tidak_ditindaklanjuti">Sesuai</option>
-                <option value="selesai">Selesai</option>
+                {/* <option value="selesai">Selesai</option> */}
               </select>
             </div>
           </div>
