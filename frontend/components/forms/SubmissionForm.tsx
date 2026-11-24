@@ -12,6 +12,7 @@ import {
   Info,
   Rocket,
 } from "lucide-react";
+import { Option } from "lucide";
 
 type Step = "form" | "success";
 
@@ -266,6 +267,7 @@ export default function SubmissionForm({ onGoToStatus }: SubmissionFormProps) {
                 <option value="mahasiswa">Mahasiswa</option>
                 <option value="dosen">Dosen</option>
                 <option value="masyarakat">Masyarakat Umum</option>
+                <option value="tenaga kependidikan">Tenaga Kependidikan</option>
               </select>
               <ChevronDown
                 size={18}
