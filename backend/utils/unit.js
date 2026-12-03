@@ -1,0 +1,261 @@
+// FILE: backend/utils/unit.js
+//
+// Helper terpusat untuk tabel master `unit_kerja`.
+//
+// Prinsip: unit dikenali lewat id_unit / kode_unit yang TETAP, bukan lewat
+// nama. Nama (nama_unit) hanyalah label yang boleh diganti. Ketika nama
+// diganti (renameUnit), nama baru ikut disalin ke kolom lama
+// (kepala_unit.unit dan boxing_ketidaksesuaian.unit_tujuan) dalam SATU
+// transaksi, jadi semua query/tampilan lama yang masih membaca kolom itu
+// tetap konsisten, dan laporan lama tetap terhubung lewat id_unit.
+//
+// Semua fungsi menerima `conn` (koneksi/pool mysql2/promise). Fungsi yang
+// menulis data harus dipanggil di dalam transaksi milik pemanggil.
+
+// Unit khusus: P4M ditangani Ka P4M dan boleh tidak punya akun Kepala Unit
+// (boxing.id_kepala NULL). Dikenali lewat kode, bukan nama.
+const KODE_P4M = "P4M";
+
+class UnitError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.name = "UnitError";
+    this.status = status;
+  }
+}
+
+// Rapikan nama untuk disimpan/ditampilkan: trim + spasi ganda jadi satu.
+function bersihkanNama(nama) {
+  return String(nama ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Kunci pembanding: huruf kecil + spasi dirapikan. Dua nama yang bedanya
+// cuma huruf besar/kecil atau spasi dianggap unit yang sama.
+function namaKey(nama) {
+  return bersihkanNama(nama).toLowerCase();
+}
+
+// Buat kode dasar dari nama: "Prodi IF" -> "PRODI_IF"
+function buatKodeDasar(nama) {
+  const kode = bersihkanNama(nama)
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 50);
+  return kode || "UNIT";
+}
+
+async function cariByNama(conn, nama) {
+  const key = namaKey(nama);
+  if (!key) return null;
+  const [rows] = await conn.query(
+    `SELECT id_unit, kode_unit, nama_unit, grup, aktif
+     FROM unit_kerja WHERE nama_key = ? LIMIT 1`,
+    [key],
+  );
+  return rows[0] || null;
+}
+
+async function cariById(conn, idUnit, { kunci = false } = {}) {
+  if (!idUnit) return null;
+  const [rows] = await conn.query(
+    `SELECT id_unit, kode_unit, nama_unit, grup, aktif
+     FROM unit_kerja WHERE id_unit = ? LIMIT 1${kunci ? " FOR UPDATE" : ""}`,
+    [idUnit],
+  );
+  return rows[0] || null;
+}
+
+async function cariByKode(conn, kode) {
+  const [rows] = await conn.query(
+    `SELECT id_unit, kode_unit, nama_unit, grup, aktif
+     FROM unit_kerja WHERE kode_unit = ? LIMIT 1`,
+    [kode],
+  );
+  return rows[0] || null;
+}
+
+// Kode harus unik. Kalau bentrok, tambahkan akhiran _2, _3, ...
+async function buatKodeUnik(conn, nama) {
+  const dasar = buatKodeDasar(nama);
+  let kode = dasar;
+  for (let i = 2; i < 1000; i++) {
+    const ada = await cariByKode(conn, kode);
+    if (!ada) return kode;
+    kode = `${dasar}_${i}`;
+  }
+  throw new UnitError("Gagal membuat kode unit yang unik.", 500);
+}
+
+async function buatUnit(conn, nama, grup = "Unit Lainnya") {
+  const namaBersih = bersihkanNama(nama);
+  if (!namaBersih) throw new UnitError("Nama unit tidak boleh kosong.");
+  if (namaBersih.length > 100) {
+    // boxing.unit_tujuan hanya VARCHAR(100)
+    throw new UnitError("Nama unit maksimal 100 karakter.");
+  }
+  const kode = await buatKodeUnik(conn, namaBersih);
+  const [result] = await conn.query(
+    `INSERT INTO unit_kerja (kode_unit, nama_unit, nama_key, grup)
+     VALUES (?, ?, ?, ?)`,
+    [kode, namaBersih, namaKey(namaBersih), grup],
+  );
+  return {
+    id_unit: result.insertId,
+    kode_unit: kode,
+    nama_unit: namaBersih,
+    grup,
+    aktif: 1,
+  };
+}
+
+// Cari unit dengan nama ini; kalau belum ada, buat unit baru.
+async function cariAtauBuatUnit(conn, nama) {
+  const ada = await cariByNama(conn, nama);
+  if (ada) return ada;
+  return buatUnit(conn, nama);
+}
+
+// Ganti nama unit. Hanya nama tampilan yang berubah; id_unit dan kode_unit
+// tetap, jadi hubungan ke laporan lama tidak putus.
+async function gantiNamaUnit(conn, idUnit, namaBaruInput, diubahOleh = null) {
+  const namaBaru = bersihkanNama(namaBaruInput);
+  if (!namaBaru) throw new UnitError("Nama unit tidak boleh kosong.");
+  if (namaBaru.length > 100) {
+    throw new UnitError("Nama unit maksimal 100 karakter.");
+  }
+
+  const unit = await cariById(conn, idUnit, { kunci: true });
+  if (!unit) throw new UnitError("Unit tidak ditemukan.", 404);
+
+  if (unit.kode_unit === KODE_P4M) {
+    throw new UnitError(
+      "Unit P4M tidak boleh diganti namanya. Untuk memindahkan akun ke unit lain, " +
+        "gunakan nama unit yang sudah terdaftar.",
+    );
+  }
+
+  // Nama baru tidak boleh dipakai unit lain (mencegah unit ganda).
+  const bentrok = await cariByNama(conn, namaBaru);
+  if (bentrok && bentrok.id_unit !== unit.id_unit) {
+    throw new UnitError(
+      `Nama unit "${namaBaru}" sudah dipakai unit lain.`,
+      409,
+    );
+  }
+
+  if (namaBaru === unit.nama_unit) {
+    return { unit, berubah: false, kepala: 0, boxing: 0 };
+  }
+
+  await conn.query(
+    `UPDATE unit_kerja SET nama_unit = ?, nama_key = ? WHERE id_unit = ?`,
+    [namaBaru, namaKey(namaBaru), unit.id_unit],
+  );
+
+  // Sinkronkan kolom nama lama supaya semua tampilan/query lama konsisten.
+  const [rKepala] = await conn.query(
+    `UPDATE kepala_unit SET unit = ? WHERE id_unit = ?`,
+    [namaBaru, unit.id_unit],
+  );
+  const [rBoxing] = await conn.query(
+    `UPDATE boxing_ketidaksesuaian SET unit_tujuan = ? WHERE id_unit = ?`,
+    [namaBaru, unit.id_unit],
+  );
+
+  await conn.query(
+    `INSERT INTO unit_kerja_riwayat_nama (id_unit, nama_lama, nama_baru, diubah_oleh)
+     VALUES (?, ?, ?, ?)`,
+    [unit.id_unit, unit.nama_unit, namaBaru, diubahOleh],
+  );
+
+  return {
+    unit: { ...unit, nama_unit: namaBaru },
+    berubah: true,
+    kepala: rKepala.affectedRows,
+    boxing: rBoxing.affectedRows,
+  };
+}
+
+// Tentukan unit untuk sebuah akun Kepala Unit berdasarkan nama yang diisi
+// admin di form akun.
+//   - nama sama dengan unit akun saat ini        -> tidak ada perubahan
+//   - nama = unit lain yang sudah terdaftar      -> akun dipindah ke unit itu
+//   - nama belum terdaftar dan akun sudah punya unit -> NAMA UNIT diganti
+//     (id_unit tetap, laporan lama tetap terhubung)
+//   - akun belum punya unit                      -> cari / buat unit
+// Mengembalikan { id_unit, nama_unit } atau null kalau nama kosong.
+async function tentukanUnitAkun(conn, idPengguna, namaInput, diubahOleh = null) {
+  const nama = bersihkanNama(namaInput);
+  if (!nama) return null;
+
+  let unitSaatIni = null;
+  const [rows] = await conn.query(
+    `SELECT id_unit, unit FROM kepala_unit WHERE id_pengguna = ? LIMIT 1 FOR UPDATE`,
+    [idPengguna],
+  );
+  if (rows.length > 0) {
+    unitSaatIni = rows[0].id_unit
+      ? await cariById(conn, rows[0].id_unit)
+      : rows[0].unit
+        ? await cariByNama(conn, rows[0].unit)
+        : null;
+  }
+
+  if (!unitSaatIni) {
+    return cariAtauBuatUnit(conn, nama);
+  }
+
+  if (namaKey(nama) === namaKey(unitSaatIni.nama_unit)) {
+    return unitSaatIni;
+  }
+
+  const unitLain = await cariByNama(conn, nama);
+  if (unitLain) {
+    return unitLain; // pindah akun ke unit yang sudah ada
+  }
+
+  const hasil = await gantiNamaUnit(conn, unitSaatIni.id_unit, nama, diubahOleh);
+  return hasil.unit;
+}
+
+// Daftar akun pejabat (id_pengguna) yang aktif memegang sebuah unit.
+// Dipakai untuk notifikasi, supaya pejabat baru ikut dikabari walaupun
+// laporan lama dibuat saat pejabat sebelumnya.
+async function cariPenerimaKepalaUnit(conn, { id_unit, id_kepala }) {
+  if (id_unit) {
+    const [rows] = await conn.query(
+      `SELECT id_pengguna FROM kepala_unit WHERE id_unit = ?`,
+      [id_unit],
+    );
+    if (rows.length > 0) return rows.map((r) => r.id_pengguna);
+  }
+  if (id_kepala) {
+    const [rows] = await conn.query(
+      `SELECT id_pengguna FROM kepala_unit WHERE id_kepala = ?`,
+      [id_kepala],
+    );
+    return rows.map((r) => r.id_pengguna);
+  }
+  return [];
+}
+
+module.exports = {
+  KODE_P4M,
+  UnitError,
+  bersihkanNama,
+  namaKey,
+  buatKodeDasar,
+  cariByNama,
+  cariById,
+  cariByKode,
+  buatUnit,
+  cariAtauBuatUnit,
+  gantiNamaUnit,
+  tentukanUnitAkun,
+  cariPenerimaKepalaUnit,
+};

@@ -4,6 +4,7 @@ const router = express.Router();
 const { authMiddleware, roleMiddleware } = require("../middleware/authMiddleware");
 const { pool } = require("../config/db");
 const { notifikasiUntukPengguna } = require("../utils/notifikasi");
+const { cariPenerimaKepalaUnit } = require("../utils/unit");
 
 router.use(authMiddleware);
 router.use(roleMiddleware("ka_p4m"));
@@ -91,10 +92,9 @@ router.patch("/keputusan", async (req, res) => {
   try {
     const [rows] = await conn.query(
       `SELECT r.id_rancangan, r.id_boxing, r.status_review, b.id_laporan,
-              b.unit_tujuan, k.id_pengguna AS id_pengguna_kepala
+              b.unit_tujuan, b.id_unit, b.id_kepala
        FROM rancangan_tindakan r
        JOIN boxing_ketidaksesuaian b ON b.id_boxing = r.id_boxing
-       LEFT JOIN kepala_unit k ON k.id_kepala = b.id_kepala
        WHERE r.id_rancangan = ?`,
       [id_rancangan]
     );
@@ -169,8 +169,14 @@ router.patch("/keputusan", async (req, res) => {
         : "Laporan dinyatakan Sesuai. Kepala Unit tetap perlu mengisi bukti pelaksanaan di tab Laporan Hasil.";
 
     // ✅ REVISI: notifikasi ke Kepala Unit — dua-duanya minta isi Laporan Hasil.
-    if (row.id_pengguna_kepala) {
-      notifikasiUntukPengguna(row.id_pengguna_kepala, {
+    // ✅ FIX: penerima dicari lewat id_unit (pejabat yang memegang unit
+    // sekarang), bukan lewat boxing.id_kepala saat distribusi.
+    const penerimaKepala = await cariPenerimaKepalaUnit(pool, {
+      id_unit: row.id_unit,
+      id_kepala: row.id_kepala,
+    });
+    for (const idPenggunaKepala of penerimaKepala) {
+      notifikasiUntukPengguna(idPenggunaKepala, {
         judul:
           keputusan === "ditindaklanjuti"
             ? "Rancangan Disetujui Ka P4M"

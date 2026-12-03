@@ -20,6 +20,7 @@ const UPLOAD_DIR = require("../config/uploadDir");
 const { pool } = require("../config/db");
 const { notifikasiUntukPengguna, notifikasiUntukRole } = require("../utils/notifikasi");
 const { UNITS_UMUM } = require("../constants/unitsUmum");
+const { KODE_P4M, cariByNama, cariPenerimaKepalaUnit } = require("../utils/unit");
 
 // ============================================================
 // 1. GET LAPORAN MASUK
@@ -78,45 +79,48 @@ async function getKepalaUnit(req, res) {
 
 // ============================================================
 // 2b. DAFTAR UNIT TUJUAN (dinamis)
-// Gabungan daftar unit bawaan (constants/unitsUmum.js) + unit yang
-// diketik manual saat membuat akun Kepala Unit di menu Data Akun
-// (mis. "QE"), supaya unit baru otomatis muncul di dropdown.
+// ✅ FIX: daftar unit sekarang dibaca dari tabel master `unit_kerja`
+// (satu sumber kebenaran). Sebelumnya digabung dari daftar hardcode
+// (constants/unitsUmum.js) + nama unik di kepala_unit, sehingga saat nama
+// unit diganti, nama lama (hardcode) tetap tampil dan nama baru muncul
+// sebagai unit tambahan.
+// Urutan mengikuti id_unit (unit bawaan lebih dulu, unit baru di belakang).
+// Bentuk respons tidak berubah: [{ grup, unit }].
 // ============================================================
-async function ambilUnitKepalaUnitDb(conn = pool) {
-  const [rows] = await conn.query(
-    `SELECT DISTINCT TRIM(unit) AS unit
-     FROM kepala_unit
-     WHERE unit IS NOT NULL AND TRIM(unit) <> ''
-     ORDER BY unit ASC`
-  );
-  return rows.map((r) => r.unit);
-}
-
 async function getDaftarUnit(req, res) {
   try {
-    const { UNIT_GROUPS, ALL_UNITS } = require("../constants/unitsUmum");
-    const dariDb = await ambilUnitKepalaUnitDb();
-    const tambahan = dariDb.filter((u) => !ALL_UNITS.includes(u));
-
-    const data = UNIT_GROUPS.flatMap((g) =>
-      g.units.map((unit) => ({ grup: g.grup, unit }))
+    const [rows] = await pool.query(
+      `SELECT grup, nama_unit AS unit
+       FROM unit_kerja
+       WHERE aktif = 1
+       ORDER BY id_unit ASC`
     );
-    tambahan.forEach((unit) => data.push({ grup: "Unit Lainnya", unit }));
-
-    return res.status(200).json({ success: true, data });
+    return res.status(200).json({ success: true, data: rows });
   } catch (error) {
     console.error("Error getDaftarUnit:", error);
     return res.status(500).json({ success: false, message: "Gagal mengambil daftar unit." });
   }
 }
 
-// Unit valid = ada di daftar bawaan ATAU sudah punya akun Kepala Unit
-async function cariUnitTidakValid(conn, unitArray) {
-  const { ALL_UNITS } = require("../constants/unitsUmum");
-  const belumCocok = unitArray.filter((u) => !ALL_UNITS.includes(u));
-  if (belumCocok.length === 0) return [];
-  const dariDb = await ambilUnitKepalaUnitDb(conn);
-  return belumCocok.filter((u) => !dariDb.includes(u));
+// Ubah daftar nama unit dari request menjadi baris unit_kerja.
+// Unit valid = terdaftar di tabel master dan aktif.
+// Mengembalikan { unitRows: [...], tidakValid: [nama, ...] }
+async function petakanUnitTujuan(conn, unitArray) {
+  const unitRows = [];
+  const tidakValid = [];
+  const sudahDipakai = new Set();
+  for (const nama of unitArray) {
+    const row = await cariByNama(conn, nama);
+    if (!row || !row.aktif) {
+      tidakValid.push(nama);
+      continue;
+    }
+    // Hindari unit yang sama terpilih dua kali (mis. beda huruf besar/kecil)
+    if (sudahDipakai.has(row.id_unit)) continue;
+    sudahDipakai.add(row.id_unit);
+    unitRows.push(row);
+  }
+  return { unitRows, tidakValid };
 }
 
 // ============================================================
@@ -169,7 +173,7 @@ async function distribusiLaporan(req, res) {
       });
     }
 
-    const unitTidakValid = await cariUnitTidakValid(conn, unitArray);
+    const { unitRows, tidakValid: unitTidakValid } = await petakanUnitTujuan(conn, unitArray);
     if (unitTidakValid.length > 0) {
       conn.release();
       return res.status(400).json({
@@ -182,44 +186,47 @@ async function distribusiLaporan(req, res) {
 
     const insertedIds = [];
     const kepalaUntukNotif = [];
-    for (const unit of unitArray) {
+    for (const unitRow of unitRows) {
+      const unit = unitRow.nama_unit; // nama resmi saat ini
+      // ✅ Pejabat dicari lewat id_unit (bukan nama). Kalau ada beberapa akun
+      // di unit yang sama (mis. pergantian pejabat), akun TERBARU yang dicatat
+      // di boxing.id_kepala dan SEMUA akun unit itu dikabari.
       const [kepalaRows] = await conn.query(
-        `SELECT id_kepala, id_pengguna, nama FROM kepala_unit WHERE unit = ? LIMIT 1`,
-        [unit]
+        `SELECT id_kepala, id_pengguna, nama FROM kepala_unit
+         WHERE id_unit = ? ORDER BY id_kepala DESC`,
+        [unitRow.id_unit]
       );
 
       // ✅ FIX: unit P4M ditangani langsung oleh akun Ka P4M (menu Kepala Unit
       // sudah tergabung di sana), jadi akun "Kepala Unit P4M" terpisah tidak
-      // wajib ada. Tanpa ini, setelah akun itu dihapus, distribusi ke P4M
-      // selalu gagal dengan pesan "belum terdaftar".
+      // wajib ada. P4M dikenali lewat kode_unit (tetap), bukan lewat nama.
       // boxing.id_kepala boleh NULL (lihat database/add_unit_tujuan.sql).
-      const unitIniP4M = unit === "P4M";
+      const unitIniP4M = unitRow.kode_unit === KODE_P4M;
 
       if (kepalaRows.length === 0 && !unitIniP4M) {
         await conn.rollback();
         conn.release();
         return res.status(400).json({
           success: false,
-          message: `Kepala unit untuk "${unit}" belum terdaftar. Jalankan seed akun kepala unit terlebih dahulu.`,
+          message: `Kepala unit untuk "${unit}" belum terdaftar. Buat akun Kepala Unit untuk unit ini di menu Data Akun terlebih dahulu.`,
         });
       }
 
       const id_kepala = kepalaRows[0]?.id_kepala ?? null;
-      const id_pengguna_kepala = kepalaRows[0]?.id_pengguna ?? null;
 
       if (unitIniP4M) {
         // semua akun Ka P4M dikabari (id_pengguna null = pakai role)
         kepalaUntukNotif.push({ role: "ka_p4m", unit });
       }
-      if (id_pengguna_kepala) {
-        kepalaUntukNotif.push({ id_pengguna: id_pengguna_kepala, unit });
+      for (const k of kepalaRows) {
+        kepalaUntukNotif.push({ id_pengguna: k.id_pengguna, unit });
       }
 
       const [result] = await conn.query(
         `INSERT INTO boxing_ketidaksesuaian
-          (id_laporan, id_staf, id_kepala, unit_tujuan, id_standar, status)
-         VALUES (?, ?, ?, ?, ?, 'terdistribusi')`,
-        [id_laporan, id_staf, id_kepala, unit, id_standar || null]
+          (id_laporan, id_staf, id_kepala, unit_tujuan, id_unit, id_standar, status)
+         VALUES (?, ?, ?, ?, ?, ?, 'terdistribusi')`,
+        [id_laporan, id_staf, id_kepala, unit, unitRow.id_unit, id_standar || null]
       );
       insertedIds.push(result.insertId);
     }
@@ -339,20 +346,27 @@ async function syncStatusLaporan(id_laporan) {
 // ============================================================
 async function notifKepalaUnitBoxing(id_boxing, { judul, pesan, jenis, path }) {
   try {
+    // ✅ FIX: penerima dicari lewat id_unit (pejabat yang memegang unit
+    // SEKARANG), bukan lewat boxing.id_kepala yang tercatat saat distribusi.
+    // Dengan begitu pejabat baru tetap dikabari untuk laporan lama, dan
+    // tidak ada notifikasi yang hilang kalau akun pejabat lama sudah dihapus.
     const [rows] = await pool.query(
-      `SELECT b.unit_tujuan, k.id_pengguna AS id_pengguna_kepala
+      `SELECT b.unit_tujuan, b.id_unit, b.id_kepala, u.kode_unit
        FROM boxing_ketidaksesuaian b
-       LEFT JOIN kepala_unit k ON k.id_kepala = b.id_kepala
+       LEFT JOIN unit_kerja u ON u.id_unit = b.id_unit
        WHERE b.id_boxing = ?`,
       [id_boxing]
     );
     if (rows.length === 0) return;
-    const { unit_tujuan, id_pengguna_kepala } = rows[0];
+    const { unit_tujuan, id_unit, id_kepala, kode_unit } = rows[0];
     const isi = { judul, pesan: pesan.replace("{unit}", unit_tujuan), jenis };
 
-    if (id_pengguna_kepala) {
-      notifikasiUntukPengguna(id_pengguna_kepala, { ...isi, link: `/kepala-unit/${path}` });
-    } else if (unit_tujuan === "P4M") {
+    const penerima = await cariPenerimaKepalaUnit(pool, { id_unit, id_kepala });
+    if (penerima.length > 0) {
+      for (const idPengguna of penerima) {
+        notifikasiUntukPengguna(idPengguna, { ...isi, link: `/kepala-unit/${path}` });
+      }
+    } else if (kode_unit === KODE_P4M || (!kode_unit && unit_tujuan === KODE_P4M)) {
       notifikasiUntukRole("ka_p4m", { ...isi, link: `/ka-p4m/kepala-unit/${path}` });
     }
   } catch (error) {

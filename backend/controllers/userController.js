@@ -15,6 +15,7 @@ const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const path = require("path");
 const { pool } = require("../config/db");
+const { UnitError, cariAtauBuatUnit, tentukanUnitAkun } = require("../utils/unit");
 
 // ✅ FIX: path absolut terpusat, sama dengan yang dipakai middleware
 // upload & server.js — lihat config/uploadDir.js untuk alasannya.
@@ -41,10 +42,11 @@ async function getUsers(req, res) {
         p.tanda_tangan AS tandaTangan,
         p.created_at  AS createdAt,
         COALESCE(s.nip, k.nip, kp.nip)         AS nip,
-        COALESCE(k.unit, '')                   AS unit
+        COALESCE(uk.nama_unit, k.unit, '')     AS unit
       FROM pengguna p
       LEFT JOIN staf_p4m    s  ON s.id_pengguna  = p.id_pengguna AND p.role = 'staf_p4m'
       LEFT JOIN kepala_unit k  ON k.id_pengguna  = p.id_pengguna AND p.role = 'kepala_unit'
+      LEFT JOIN unit_kerja  uk ON uk.id_unit     = k.id_unit
       LEFT JOIN ka_p4m      kp ON kp.id_pengguna = p.id_pengguna AND p.role = 'ka_p4m'
       WHERE p.role IN ('staf_p4m', 'kepala_unit', 'ka_p4m')
       ORDER BY p.created_at DESC`
@@ -107,9 +109,12 @@ async function createUser(req, res) {
         [idPengguna, name, finalNip, email]
       );
     } else if (roleDb === "kepala_unit") {
+      // Unit dicari/dibuat di tabel master supaya tidak muncul unit ganda
+      // dan akun terhubung lewat id_unit (bukan lewat teks nama).
+      const unitRow = unit?.trim() ? await cariAtauBuatUnit(conn, unit) : null;
       await conn.query(
-        `INSERT INTO kepala_unit (id_pengguna, nama, nip, unit) VALUES (?, ?, ?, ?)`,
-        [idPengguna, name, finalNip, unit || ""]
+        `INSERT INTO kepala_unit (id_pengguna, nama, nip, unit, id_unit) VALUES (?, ?, ?, ?, ?)`,
+        [idPengguna, name, finalNip, unitRow ? unitRow.nama_unit : "", unitRow ? unitRow.id_unit : null]
       );
     } else if (roleDb === "ka_p4m") {
       await conn.query(
@@ -123,6 +128,9 @@ async function createUser(req, res) {
   } catch (error) {
     await conn.rollback();
     console.error("Error createUser:", error);
+    if (error instanceof UnitError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     if (error.code === "ER_DUP_ENTRY") {
       return res.status(409).json({ success: false, message: "Email atau NIP sudah dipakai." });
     }
@@ -178,11 +186,23 @@ async function updateUser(req, res) {
         [id, name, nip, email, name, nip, email]
       );
     } else if (roleDb === "kepala_unit") {
+      // ✅ FIX rename unit: dulu hanya kepala_unit.unit yang diubah sehingga
+      // laporan lama (unit_tujuan = nama lama) terputus dan unit ganda muncul.
+      // Sekarang unit ditentukan lewat tabel master unit_kerja:
+      //   - nama sama               -> tidak ada perubahan
+      //   - nama unit lain yg ada   -> akun dipindah ke unit itu
+      //   - nama baru               -> NAMA unit diganti (id_unit tetap), nama
+      //                                baru ikut disalin ke laporan lama dalam
+      //                                transaksi yang sama.
+      const unitRow = await tentukanUnitAkun(conn, id, unit, req.user?.id ?? null);
       await conn.query(
-        `INSERT INTO kepala_unit (id_pengguna, nama, nip, unit)
-         VALUES (?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE nama=?, nip=?, unit=?`,
-        [id, name, nip, unit || "", name, nip, unit || ""]
+        `INSERT INTO kepala_unit (id_pengguna, nama, nip, unit, id_unit)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE nama=?, nip=?, unit=?, id_unit=?`,
+        [
+          id, name, nip, unitRow ? unitRow.nama_unit : "", unitRow ? unitRow.id_unit : null,
+          name, nip, unitRow ? unitRow.nama_unit : "", unitRow ? unitRow.id_unit : null,
+        ]
       );
     } else if (roleDb === "ka_p4m") {
       await conn.query(
@@ -198,6 +218,9 @@ async function updateUser(req, res) {
   } catch (error) {
     await conn.rollback();
     console.error("Error updateUser:", error);
+    if (error instanceof UnitError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     if (error.code === "ER_DUP_ENTRY") {
       return res.status(409).json({ success: false, message: "Email atau NIP sudah dipakai akun lain." });
     }
@@ -220,9 +243,10 @@ async function fetchProfileById(id) {
       p.foto_profil AS foto_profil,
       p.tanggal_bergabung AS tanggal_bergabung,
       p.wajib_ganti_password AS wajib_ganti_password,
-      ku.unit       AS unit_kepala
+      COALESCE(uk.nama_unit, ku.unit) AS unit_kepala
     FROM pengguna p
     LEFT JOIN kepala_unit ku ON ku.id_pengguna = p.id_pengguna
+    LEFT JOIN unit_kerja  uk ON uk.id_unit     = ku.id_unit
     WHERE p.id_pengguna = ?`,
     [id]
   );

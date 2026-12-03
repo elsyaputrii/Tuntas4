@@ -42,15 +42,43 @@ const { notifikasiUntukRole } = require("../utils/notifikasi");
 //
 // `id_kepala` tetap dikembalikan kalau barisnya masih ada (dipakai untuk
 // mengisi pelaksanaan_tindakan.id_kepala), kalau tidak ada nilainya null.
+//
+// ✅ FIX rename unit: laporan dikaitkan ke unit lewat `id_unit` (ID tetap di
+// tabel master `unit_kerja`), BUKAN lewat nama. Mengganti nama unit tidak lagi
+// memutus laporan lama. Cadangan `OR (b.id_unit IS NULL AND b.unit_tujuan = ?)`
+// hanya untuk baris lama yang belum sempat di-backfill (scripts/migrateUnit.js)
+// dan boleh dihapus setelah tidak ada lagi baris dengan id_unit NULL.
+//
+// Pemakaian: `WHERE ${KONDISI_UNIT}` dengan parameter
+// `[kepala.id_unit, kepala.unit]` (alias tabel boxing harus `b`).
+const KONDISI_UNIT =
+  "(b.id_unit = ? OR (b.id_unit IS NULL AND b.unit_tujuan = ?))";
+
 async function getKepalaInfo(req) {
   if (req.user.role === "ka_p4m") {
-    const [rows] = await pool.query(
-      `SELECT id_kepala FROM kepala_unit WHERE unit = 'P4M' LIMIT 1`,
+    // Unit P4M dikenali lewat kode tetap 'P4M' di tabel master, bukan nama.
+    const [unitRows] = await pool.query(
+      `SELECT id_unit FROM unit_kerja WHERE kode_unit = 'P4M' LIMIT 1`,
     );
-    return { id_kepala: rows[0]?.id_kepala ?? null, unit: "P4M" };
+    const idUnitP4M = unitRows[0]?.id_unit ?? null;
+    const [rows] = await pool.query(
+      `SELECT id_kepala FROM kepala_unit
+       WHERE id_unit = ? OR unit = 'P4M'
+       ORDER BY id_kepala DESC LIMIT 1`,
+      [idUnitP4M],
+    );
+    return {
+      id_kepala: rows[0]?.id_kepala ?? null,
+      id_unit: idUnitP4M,
+      unit: "P4M",
+    };
   }
+  // Nama unit selalu diambil dari tabel master (nama resmi terbaru).
   const [rows] = await pool.query(
-    `SELECT id_kepala, unit FROM kepala_unit WHERE id_pengguna = ?`,
+    `SELECT k.id_kepala, k.id_unit, COALESCE(u.nama_unit, k.unit) AS unit
+     FROM kepala_unit k
+     LEFT JOIN unit_kerja u ON u.id_unit = k.id_unit
+     WHERE k.id_pengguna = ?`,
     [req.user.id],
   );
   return rows[0] || null;
@@ -86,7 +114,7 @@ async function getLaporanMasuk(req, res) {
       FROM boxing_ketidaksesuaian b
       JOIN laporan_ketidaksesuaian l ON l.id_laporan = b.id_laporan
       LEFT JOIN rancangan_tindakan r ON r.id_boxing = b.id_boxing
-      WHERE b.unit_tujuan = ?
+      WHERE ${KONDISI_UNIT}
         AND b.status <> 'selesai'
         AND (
           -- (a) Laporan baru didistribusikan ke unit
@@ -98,7 +126,7 @@ async function getLaporanMasuk(req, res) {
           )
         )
       ORDER BY b.created_at DESC`,
-      [kepala.unit],
+      [kepala.id_unit, kepala.unit],
     );
     return res.status(200).json({ success: true, data: rows });
   } catch (error) {
@@ -134,9 +162,9 @@ async function submitRancangan(req, res) {
     }
 
     const [boxingRows] = await pool.query(
-      `SELECT id_boxing, id_laporan, status FROM boxing_ketidaksesuaian
-       WHERE id_boxing = ? AND unit_tujuan = ?`,
-      [id_boxing, kepala.unit],
+      `SELECT id_boxing, id_laporan, status FROM boxing_ketidaksesuaian b
+       WHERE b.id_boxing = ? AND ${KONDISI_UNIT}`,
+      [id_boxing, kepala.id_unit, kepala.unit],
     );
     if (boxingRows.length === 0) {
       return res.status(403).json({
@@ -255,7 +283,7 @@ async function getLaporanHasil(req, res) {
       JOIN laporan_ketidaksesuaian l ON l.id_laporan = b.id_laporan
       JOIN rancangan_tindakan r ON r.id_boxing = b.id_boxing
       LEFT JOIN pelaksanaan_tindakan p ON p.id_boxing = b.id_boxing
-      WHERE b.unit_tujuan = ?
+      WHERE ${KONDISI_UNIT}
         AND r.status_review IN ('ditindaklanjuti', 'tidak_ditindaklanjuti')
         AND (
           b.status = 'menunggu_pelaksanaan'
@@ -269,7 +297,7 @@ async function getLaporanHasil(req, res) {
           )
         )
       ORDER BY b.created_at DESC`,
-      [kepala.unit],
+      [kepala.id_unit, kepala.unit],
     );
     return res.status(200).json({ success: true, data: rows });
   } catch (error) {
@@ -307,13 +335,13 @@ async function submitPelaksanaan(req, res) {
        FROM boxing_ketidaksesuaian b
        JOIN rancangan_tindakan r ON r.id_boxing = b.id_boxing
        JOIN laporan_ketidaksesuaian l ON l.id_laporan = b.id_laporan
-       WHERE b.id_boxing = ? AND b.unit_tujuan = ?
+       WHERE b.id_boxing = ? AND ${KONDISI_UNIT}
          AND r.status_review IN ('ditindaklanjuti', 'tidak_ditindaklanjuti')
          AND (
            b.status = 'menunggu_pelaksanaan'
            OR (b.status = 'di_staff' AND b.approval_staf = 'menunggu')
          )`,
-      [id_boxing, kepala.unit],
+      [id_boxing, kepala.id_unit, kepala.unit],
     );
 
     if (boxingRows.length === 0) {
@@ -432,9 +460,9 @@ async function getRiwayat(req, res) {
       JOIN laporan_ketidaksesuaian l ON l.id_laporan = b.id_laporan
       LEFT JOIN rancangan_tindakan r ON r.id_boxing = b.id_boxing
       LEFT JOIN pelaksanaan_tindakan p ON p.id_boxing = b.id_boxing
-      WHERE b.unit_tujuan = ?
+      WHERE ${KONDISI_UNIT}
       ORDER BY COALESCE(p.tanggal, b.created_at) DESC, b.id_boxing DESC`,
-      [kepala.unit],
+      [kepala.id_unit, kepala.unit],
     );
 
     const total = rows.length;
@@ -473,9 +501,9 @@ async function getRencana(req, res) {
     }
 
     const [boxingRows] = await pool.query(
-      `SELECT id_boxing FROM boxing_ketidaksesuaian 
-       WHERE id_boxing = ? AND unit_tujuan = ?`,
-      [id_boxing, kepala.unit],
+      `SELECT id_boxing FROM boxing_ketidaksesuaian b
+       WHERE b.id_boxing = ? AND ${KONDISI_UNIT}`,
+      [id_boxing, kepala.id_unit, kepala.unit],
     );
     if (boxingRows.length === 0) {
       return res.status(403).json({
@@ -542,9 +570,9 @@ async function addRencana(req, res) {
     }
 
     const [boxingRows] = await pool.query(
-      `SELECT id_boxing FROM boxing_ketidaksesuaian 
-       WHERE id_boxing = ? AND unit_tujuan = ?`,
-      [id_boxing, kepala.unit],
+      `SELECT id_boxing FROM boxing_ketidaksesuaian b
+       WHERE b.id_boxing = ? AND ${KONDISI_UNIT}`,
+      [id_boxing, kepala.id_unit, kepala.unit],
     );
     if (boxingRows.length === 0) {
       return res.status(403).json({
@@ -636,8 +664,8 @@ async function updateRencana(req, res) {
        FROM rencana_tindak_lanjut r
        JOIN boxing_ketidaksesuaian b ON b.id_boxing = r.id_boxing
        LEFT JOIN rancangan_tindakan ra ON ra.id_boxing = r.id_boxing
-       WHERE r.id = ? AND b.unit_tujuan = ?`,
-      [id, kepala.unit],
+       WHERE r.id = ? AND ${KONDISI_UNIT}`,
+      [id, kepala.id_unit, kepala.unit],
     );
     if (rows.length === 0) {
       return res.status(404).json({
@@ -690,8 +718,8 @@ async function deleteRencana(req, res) {
        FROM rencana_tindak_lanjut r
        JOIN boxing_ketidaksesuaian b ON b.id_boxing = r.id_boxing
        LEFT JOIN rancangan_tindakan ra ON ra.id_boxing = r.id_boxing
-       WHERE r.id = ? AND b.unit_tujuan = ?`,
-      [id, kepala.unit],
+       WHERE r.id = ? AND ${KONDISI_UNIT}`,
+      [id, kepala.id_unit, kepala.unit],
     );
     if (rows.length === 0) {
       return res.status(404).json({
