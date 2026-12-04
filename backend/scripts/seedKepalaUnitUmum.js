@@ -8,6 +8,7 @@ require("dotenv").config({ path: require("path").join(__dirname, "..", ".env") }
 const bcrypt = require("bcryptjs");
 const { pool } = require("../config/db");
 const { UNITS_UMUM } = require("../constants/unitsUmum");
+const { cariAtauBuatUnit } = require("../utils/unit");
 
 const DEFAULT_PASSWORD = "password123";
 
@@ -34,9 +35,13 @@ async function seed() {
     for (let i = 0; i < UNITS_UMUM.length; i++) {
       const unit = UNITS_UMUM[i];
 
+      // Unit dikenali lewat tabel master unit_kerja (id_unit tetap), bukan nama.
+      // Prasyarat: migrasi_unit_tuntas4.sql sudah dijalankan.
+      const unitRow = await cariAtauBuatUnit(conn, unit);
+
       const [existing] = await conn.query(
-        `SELECT id_kepala FROM kepala_unit WHERE unit = ? LIMIT 1`,
-        [unit]
+        `SELECT id_kepala FROM kepala_unit WHERE id_unit = ? OR unit = ? LIMIT 1`,
+        [unitRow.id_unit, unit]
       );
 
       if (existing.length > 0) {
@@ -55,9 +60,9 @@ async function seed() {
       );
 
       await conn.query(
-        `INSERT INTO kepala_unit (id_pengguna, nama, nip, unit)
-         VALUES (?, ?, ?, ?)`,
-        [penggunaResult.insertId, unitToNama(unit), nip, unit]
+        `INSERT INTO kepala_unit (id_pengguna, nama, nip, unit, id_unit)
+         VALUES (?, ?, ?, ?, ?)`,
+        [penggunaResult.insertId, unitToNama(unit), nip, unitRow.nama_unit, unitRow.id_unit]
       );
 
       created++;
@@ -67,10 +72,9 @@ async function seed() {
     // Backfill id_kepala pada distribusi lama yang masih NULL
     const [backfill] = await conn.query(
       `UPDATE boxing_ketidaksesuaian b
-       JOIN kepala_unit k ON k.unit = b.unit_tujuan
+       JOIN kepala_unit k ON k.id_unit = b.id_unit
        SET b.id_kepala = k.id_kepala
-       WHERE b.id_kepala IS NULL AND b.unit_tujuan IN (?)`,
-      [UNITS_UMUM]
+       WHERE b.id_kepala IS NULL AND b.id_unit IS NOT NULL`
     );
 
     await conn.commit();

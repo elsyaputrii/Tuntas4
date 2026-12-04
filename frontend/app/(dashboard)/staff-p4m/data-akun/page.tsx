@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { userApi } from "@/lib/api";
+import { UNIT_GROUPS } from "@/lib/unitsUmum";
 import {
   Edit,
   Trash2,
@@ -23,11 +24,16 @@ interface User {
   role: "staff_p4m" | "kepala_unit" | "ka_p4m";
   nip: string;
   unit: string;
+  grup_unit?: string | null;
   status: "active" | "inactive";
   lastLogin: string;
   createdAt: string;
   password?: string;
 }
+
+// Pilihan grup untuk unit Kepala Unit: grup resmi + "Unit Lainnya".
+const GRUP_LAINNYA = "Unit Lainnya";
+const PILIHAN_GRUP = [...UNIT_GROUPS.map((g) => g.grup), GRUP_LAINNYA];
 
 export default function DataAkunPage() {
   const [users, setUsers] = useState<User[]>([]);
@@ -45,6 +51,7 @@ export default function DataAkunPage() {
     role: "staff_p4m",
     nip: "",
     unit: "",
+    grup_unit: GRUP_LAINNYA,
     status: "active",
     password: "",
   });
@@ -103,6 +110,8 @@ export default function DataAkunPage() {
           role: formData.role,
           nip: formData.nip,
           unit: formData.unit,
+          grup_unit:
+            formData.role === "kepala_unit" ? formData.grup_unit || undefined : undefined,
           status: formData.status,
           password: formData.password || undefined,
         });
@@ -114,6 +123,10 @@ export default function DataAkunPage() {
           role: formData.role || "staff_p4m",
           nip: formData.nip,
           unit: formData.unit,
+          grup_unit:
+            formData.role === "kepala_unit"
+              ? formData.grup_unit || GRUP_LAINNYA
+              : undefined,
           status: formData.status,
         });
       }
@@ -156,6 +169,7 @@ export default function DataAkunPage() {
       role: "staff_p4m",
       nip: "",
       unit: "",
+      grup_unit: GRUP_LAINNYA,
       status: "active",
       password: "",
     });
@@ -563,6 +577,31 @@ export default function DataAkunPage() {
                     className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-300"
                   />
                 </div>
+                {formData.role === "kepala_unit" && (
+                  <div className="col-span-2">
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Grup Unit
+                    </label>
+                    <select
+                      name="grup_unit"
+                      value={formData.grup_unit || GRUP_LAINNYA}
+                      onChange={handleInputChange}
+                      className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-300"
+                    >
+                      {PILIHAN_GRUP.map((grup) => (
+                        <option key={grup} value={grup}>
+                          {grup}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-xs text-gray-400">
+                      Menentukan posisi unit di daftar &quot;Unit yang dituju&quot; pada Laporan
+                      Masuk. Berlaku untuk unit baru atau untuk memindahkan grup unit akun ini.
+                      Jika Anda memilih unit lain yang sudah terdaftar, grup unit itu tidak
+                      berubah.
+                    </p>
+                  </div>
+                )}
                 <div className="col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-2">
                     Password {!selectedUser && <span className="text-rose-400">*</span>}

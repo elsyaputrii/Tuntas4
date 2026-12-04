@@ -15,7 +15,7 @@ const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const path = require("path");
 const { pool } = require("../config/db");
-const { UnitError, cariAtauBuatUnit, tentukanUnitAkun } = require("../utils/unit");
+const { UnitError, cariAtauBuatUnit, tentukanUnitAkun, validasiGrup } = require("../utils/unit");
 
 // ✅ FIX: path absolut terpusat, sama dengan yang dipakai middleware
 // upload & server.js — lihat config/uploadDir.js untuk alasannya.
@@ -42,7 +42,8 @@ async function getUsers(req, res) {
         p.tanda_tangan AS tandaTangan,
         p.created_at  AS createdAt,
         COALESCE(s.nip, k.nip, kp.nip)         AS nip,
-        COALESCE(uk.nama_unit, k.unit, '')     AS unit
+        COALESCE(uk.nama_unit, k.unit, '')     AS unit,
+        uk.grup                                AS grup_unit
       FROM pengguna p
       LEFT JOIN staf_p4m    s  ON s.id_pengguna  = p.id_pengguna AND p.role = 'staf_p4m'
       LEFT JOIN kepala_unit k  ON k.id_pengguna  = p.id_pengguna AND p.role = 'kepala_unit'
@@ -67,7 +68,7 @@ async function getUsers(req, res) {
 
 // ── POST /api/users — tambah akun baru ───────────────────────────────
 async function createUser(req, res) {
-  const { name, email, role, nip, unit, status, password } = req.body;
+  const { name, email, role, nip, unit, grup_unit, status, password } = req.body;
 
   if (!name || !email || !role || !password) {
     return res.status(400).json({ success: false, message: "Nama, email, role, dan password wajib diisi." });
@@ -111,7 +112,10 @@ async function createUser(req, res) {
     } else if (roleDb === "kepala_unit") {
       // Unit dicari/dibuat di tabel master supaya tidak muncul unit ganda
       // dan akun terhubung lewat id_unit (bukan lewat teks nama).
-      const unitRow = unit?.trim() ? await cariAtauBuatUnit(conn, unit) : null;
+      // grup_unit (dari dropdown form) dipakai sebagai grup awal kalau unit-nya baru.
+      const unitRow = unit?.trim()
+        ? await cariAtauBuatUnit(conn, unit, validasiGrup(grup_unit) || undefined)
+        : null;
       await conn.query(
         `INSERT INTO kepala_unit (id_pengguna, nama, nip, unit, id_unit) VALUES (?, ?, ?, ?, ?)`,
         [idPengguna, name, finalNip, unitRow ? unitRow.nama_unit : "", unitRow ? unitRow.id_unit : null]
@@ -143,7 +147,7 @@ async function createUser(req, res) {
 // ── PUT /api/users/:id — edit akun ───────────────────────────────────
 async function updateUser(req, res) {
   const { id } = req.params;
-  const { name, email, role, nip, unit, status, password } = req.body;
+  const { name, email, role, nip, unit, grup_unit, status, password } = req.body;
 
   const roleDb = ROLE_FE_TO_DB[role];
   if (!roleDb) {
@@ -194,7 +198,7 @@ async function updateUser(req, res) {
       //   - nama baru               -> NAMA unit diganti (id_unit tetap), nama
       //                                baru ikut disalin ke laporan lama dalam
       //                                transaksi yang sama.
-      const unitRow = await tentukanUnitAkun(conn, id, unit, req.user?.id ?? null);
+      const unitRow = await tentukanUnitAkun(conn, id, unit, req.user?.id ?? null, grup_unit);
       await conn.query(
         `INSERT INTO kepala_unit (id_pengguna, nama, nip, unit, id_unit)
          VALUES (?, ?, ?, ?, ?)

@@ -16,6 +16,12 @@
 // (boxing.id_kepala NULL). Dikenali lewat kode, bukan nama.
 const KODE_P4M = "P4M";
 
+// Grup yang boleh dipilih admin: grup resmi di constants/unitsUmum.js
+// ditambah "Unit Lainnya" (untuk unit yang tidak masuk grup mana pun).
+const { UNIT_GROUPS } = require("../constants/unitsUmum");
+const GRUP_LAINNYA = "Unit Lainnya";
+const DAFTAR_GRUP = [...UNIT_GROUPS.map((g) => g.grup), GRUP_LAINNYA];
+
 class UnitError extends Error {
   constructor(message, status = 400) {
     super(message);
@@ -47,6 +53,20 @@ function buatKodeDasar(nama) {
     .replace(/^_+|_+$/g, "")
     .slice(0, 50);
   return kode || "UNIT";
+}
+
+// Cek grup kiriman form. Kosong/undefined -> null (artinya "tidak diisi").
+// Nilai di luar DAFTAR_GRUP ditolak supaya tidak muncul grup liar di dropdown.
+function validasiGrup(grupInput) {
+  const grup = bersihkanNama(grupInput);
+  if (!grup) return null;
+  const cocok = DAFTAR_GRUP.find((g) => namaKey(g) === namaKey(grup));
+  if (!cocok) {
+    throw new UnitError(
+      `Grup unit "${grup}" tidak valid. Pilihan: ${DAFTAR_GRUP.join(", ")}.`,
+    );
+  }
+  return cocok;
 }
 
 async function cariByNama(conn, nama) {
@@ -113,11 +133,24 @@ async function buatUnit(conn, nama, grup = "Unit Lainnya") {
   };
 }
 
-// Cari unit dengan nama ini; kalau belum ada, buat unit baru.
-async function cariAtauBuatUnit(conn, nama) {
+// Cari unit dengan nama ini; kalau belum ada, buat unit baru di grup yang
+// dipilih. Unit yang sudah ada TIDAK diubah grupnya di sini.
+async function cariAtauBuatUnit(conn, nama, grup = GRUP_LAINNYA) {
   const ada = await cariByNama(conn, nama);
   if (ada) return ada;
-  return buatUnit(conn, nama);
+  return buatUnit(conn, nama, grup || GRUP_LAINNYA);
+}
+
+// Pindahkan unit ke grup lain. Unit P4M tidak dipindah (selalu grup Umum).
+async function ubahGrupUnit(conn, unit, grupBaru) {
+  if (!grupBaru || unit.kode_unit === KODE_P4M || unit.grup === grupBaru) {
+    return unit;
+  }
+  await conn.query(`UPDATE unit_kerja SET grup = ? WHERE id_unit = ?`, [
+    grupBaru,
+    unit.id_unit,
+  ]);
+  return { ...unit, grup: grupBaru };
 }
 
 // Ganti nama unit. Hanya nama tampilan yang berubah; id_unit dan kode_unit
@@ -188,10 +221,22 @@ async function gantiNamaUnit(conn, idUnit, namaBaruInput, diubahOleh = null) {
 //   - nama belum terdaftar dan akun sudah punya unit -> NAMA UNIT diganti
 //     (id_unit tetap, laporan lama tetap terhubung)
 //   - akun belum punya unit                      -> cari / buat unit
-// Mengembalikan { id_unit, nama_unit } atau null kalau nama kosong.
-async function tentukanUnitAkun(conn, idPengguna, namaInput, diubahOleh = null) {
+// Grup (opsional, dari dropdown form) dipakai untuk:
+//   - unit BARU yang dibuat           -> grup awal unit itu
+//   - unit milik akun itu sendiri     -> memindahkan grup unit (nama sama / rename)
+// Grup TIDAK dipakai saat akun dipindah ke unit lain yang sudah ada, supaya
+// grup unit lain itu tidak berubah tanpa sengaja.
+// Mengembalikan { id_unit, nama_unit, grup, ... } atau null kalau nama kosong.
+async function tentukanUnitAkun(
+  conn,
+  idPengguna,
+  namaInput,
+  diubahOleh = null,
+  grupInput = null,
+) {
   const nama = bersihkanNama(namaInput);
   if (!nama) return null;
+  const grup = validasiGrup(grupInput);
 
   let unitSaatIni = null;
   const [rows] = await conn.query(
@@ -207,11 +252,11 @@ async function tentukanUnitAkun(conn, idPengguna, namaInput, diubahOleh = null) 
   }
 
   if (!unitSaatIni) {
-    return cariAtauBuatUnit(conn, nama);
+    return cariAtauBuatUnit(conn, nama, grup || GRUP_LAINNYA);
   }
 
   if (namaKey(nama) === namaKey(unitSaatIni.nama_unit)) {
-    return unitSaatIni;
+    return ubahGrupUnit(conn, unitSaatIni, grup);
   }
 
   const unitLain = await cariByNama(conn, nama);
@@ -220,7 +265,7 @@ async function tentukanUnitAkun(conn, idPengguna, namaInput, diubahOleh = null) 
   }
 
   const hasil = await gantiNamaUnit(conn, unitSaatIni.id_unit, nama, diubahOleh);
-  return hasil.unit;
+  return ubahGrupUnit(conn, hasil.unit, grup);
 }
 
 // Daftar akun pejabat (id_pengguna) yang aktif memegang sebuah unit.
@@ -246,7 +291,11 @@ async function cariPenerimaKepalaUnit(conn, { id_unit, id_kepala }) {
 
 module.exports = {
   KODE_P4M,
+  GRUP_LAINNYA,
+  DAFTAR_GRUP,
   UnitError,
+  validasiGrup,
+  ubahGrupUnit,
   bersihkanNama,
   namaKey,
   buatKodeDasar,

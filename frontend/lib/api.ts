@@ -316,6 +316,7 @@ export const userApi = {
     role: string;
     nip?: string;
     unit?: string;
+    grup_unit?: string;
     status?: string;
   }) =>
     apiFetch("/users", {
@@ -330,6 +331,7 @@ export const userApi = {
     role?: string;
     nip?: string;
     unit?: string;
+    grup_unit?: string;
     status?: string;
   }) =>
     apiFetch(`/users/${id}`, {
