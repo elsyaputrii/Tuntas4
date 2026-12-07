@@ -16,8 +16,9 @@
 // (boxing.id_kepala NULL). Dikenali lewat kode, bukan nama.
 const KODE_P4M = "P4M";
 
-// Grup yang boleh dipilih admin: grup resmi di constants/unitsUmum.js
-// ditambah "Unit Lainnya" (untuk unit yang tidak masuk grup mana pun).
+// Grup resmi di constants/unitsUmum.js ditambah "Unit Lainnya" (untuk unit yang
+// tidak masuk grup mana pun). Admin juga boleh mengetik grup baru lewat form
+// (lihat normalisasiGrup), jadi daftar ini bukan pembatas.
 const { UNIT_GROUPS } = require("../constants/unitsUmum");
 const GRUP_LAINNYA = "Unit Lainnya";
 const DAFTAR_GRUP = [...UNIT_GROUPS.map((g) => g.grup), GRUP_LAINNYA];
@@ -55,18 +56,25 @@ function buatKodeDasar(nama) {
   return kode || "UNIT";
 }
 
-// Cek grup kiriman form. Kosong/undefined -> null (artinya "tidak diisi").
-// Nilai di luar DAFTAR_GRUP ditolak supaya tidak muncul grup liar di dropdown.
-function validasiGrup(grupInput) {
+// Rapikan grup kiriman form. Kosong/undefined -> null (artinya "tidak diisi").
+// Admin boleh mengetik nama grup BARU (mis. "Jurusan Akuntansi"). Supaya tidak
+// muncul grup ganda gara-gara beda huruf besar/kecil atau spasi, nama dicocokkan
+// dulu dengan grup resmi dan grup yang sudah dipakai unit lain; kalau cocok,
+// ejaan yang sudah ada yang dipakai.
+async function normalisasiGrup(conn, grupInput) {
   const grup = bersihkanNama(grupInput);
   if (!grup) return null;
-  const cocok = DAFTAR_GRUP.find((g) => namaKey(g) === namaKey(grup));
-  if (!cocok) {
-    throw new UnitError(
-      `Grup unit "${grup}" tidak valid. Pilihan: ${DAFTAR_GRUP.join(", ")}.`,
-    );
+  if (grup.length > 100) {
+    throw new UnitError("Nama grup maksimal 100 karakter.");
   }
-  return cocok;
+  const resmi = DAFTAR_GRUP.find((g) => namaKey(g) === namaKey(grup));
+  if (resmi) return resmi;
+  // Kolom grup memakai collation utf8mb4_unicode_ci (tidak peka huruf besar/kecil)
+  const [rows] = await conn.query(
+    `SELECT grup FROM unit_kerja WHERE grup = ? LIMIT 1`,
+    [grup],
+  );
+  return rows[0] ? rows[0].grup : grup;
 }
 
 async function cariByNama(conn, nama) {
@@ -236,7 +244,7 @@ async function tentukanUnitAkun(
 ) {
   const nama = bersihkanNama(namaInput);
   if (!nama) return null;
-  const grup = validasiGrup(grupInput);
+  const grup = await normalisasiGrup(conn, grupInput);
 
   let unitSaatIni = null;
   const [rows] = await conn.query(
@@ -294,7 +302,7 @@ module.exports = {
   GRUP_LAINNYA,
   DAFTAR_GRUP,
   UnitError,
-  validasiGrup,
+  normalisasiGrup,
   ubahGrupUnit,
   bersihkanNama,
   namaKey,

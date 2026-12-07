@@ -15,7 +15,7 @@ const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const path = require("path");
 const { pool } = require("../config/db");
-const { UnitError, cariAtauBuatUnit, tentukanUnitAkun, validasiGrup } = require("../utils/unit");
+const { UnitError, cariAtauBuatUnit, tentukanUnitAkun, normalisasiGrup } = require("../utils/unit");
 
 // ✅ FIX: path absolut terpusat, sama dengan yang dipakai middleware
 // upload & server.js — lihat config/uploadDir.js untuk alasannya.
@@ -114,7 +114,7 @@ async function createUser(req, res) {
       // dan akun terhubung lewat id_unit (bukan lewat teks nama).
       // grup_unit (dari dropdown form) dipakai sebagai grup awal kalau unit-nya baru.
       const unitRow = unit?.trim()
-        ? await cariAtauBuatUnit(conn, unit, validasiGrup(grup_unit) || undefined)
+        ? await cariAtauBuatUnit(conn, unit, (await normalisasiGrup(conn, grup_unit)) || undefined)
         : null;
       await conn.query(
         `INSERT INTO kepala_unit (id_pengguna, nama, nip, unit, id_unit) VALUES (?, ?, ?, ?, ?)`,

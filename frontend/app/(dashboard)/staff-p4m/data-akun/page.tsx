@@ -31,9 +31,12 @@ interface User {
   password?: string;
 }
 
-// Pilihan grup untuk unit Kepala Unit: grup resmi + "Unit Lainnya".
+// Grup unit Kepala Unit: grup resmi, grup buatan admin (diambil dari akun yang
+// sudah ada), dan "Unit Lainnya" (di sini admin bisa mengetik nama grup sendiri).
 const GRUP_LAINNYA = "Unit Lainnya";
-const PILIHAN_GRUP = [...UNIT_GROUPS.map((g) => g.grup), GRUP_LAINNYA];
+// Bertipe string[] (bukan union literal dari `as const`) supaya bisa dicek dengan
+// nama grup bebas lewat .includes().
+const GRUP_RESMI: string[] = UNIT_GROUPS.map((g) => g.grup);
 
 export default function DataAkunPage() {
   const [users, setUsers] = useState<User[]>([]);
@@ -45,6 +48,8 @@ export default function DataAkunPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
+  // Nama grup yang diketik admin saat memilih "Unit Lainnya"
+  const [grupBaru, setGrupBaru] = useState("");
   const [formData, setFormData] = useState<Partial<User>>({
     name: "",
     email: "",
@@ -94,6 +99,23 @@ export default function DataAkunPage() {
     });
   };
 
+  // Grup buatan admin yang sudah dipakai akun lain ikut jadi pilihan dropdown.
+  const grupKustom = Array.from(
+    new Set(
+      users
+        .map((u) => (u.grup_unit || "").trim())
+        .filter((g) => g && g !== GRUP_LAINNYA && !GRUP_RESMI.includes(g))
+    )
+  );
+  const pilihanGrup = [...GRUP_RESMI, ...grupKustom, GRUP_LAINNYA];
+
+  // Grup yang dikirim ke backend: kalau "Unit Lainnya" dipilih dan admin
+  // mengetik nama grup, pakai ketikan itu; kalau kosong tetap "Unit Lainnya".
+  const grupFinal =
+    (formData.grup_unit || GRUP_LAINNYA) === GRUP_LAINNYA
+      ? grupBaru.trim() || GRUP_LAINNYA
+      : formData.grup_unit;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -110,8 +132,7 @@ export default function DataAkunPage() {
           role: formData.role,
           nip: formData.nip,
           unit: formData.unit,
-          grup_unit:
-            formData.role === "kepala_unit" ? formData.grup_unit || undefined : undefined,
+          grup_unit: formData.role === "kepala_unit" ? grupFinal || undefined : undefined,
           status: formData.status,
           password: formData.password || undefined,
         });
@@ -124,9 +145,7 @@ export default function DataAkunPage() {
           nip: formData.nip,
           unit: formData.unit,
           grup_unit:
-            formData.role === "kepala_unit"
-              ? formData.grup_unit || GRUP_LAINNYA
-              : undefined,
+            formData.role === "kepala_unit" ? grupFinal || GRUP_LAINNYA : undefined,
           status: formData.status,
         });
       }
@@ -157,12 +176,14 @@ export default function DataAkunPage() {
 
   const openEditModal = (user: User) => {
     setSelectedUser(user);
+    setGrupBaru("");
     setFormData({ ...user, password: "" });
     setIsModalOpen(true);
   };
 
   const openAddModal = () => {
     setSelectedUser(null);
+    setGrupBaru("");
     setFormData({
       name: "",
       email: "",
@@ -588,17 +609,28 @@ export default function DataAkunPage() {
                       onChange={handleInputChange}
                       className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-300"
                     >
-                      {PILIHAN_GRUP.map((grup) => (
+                      {pilihanGrup.map((grup) => (
                         <option key={grup} value={grup}>
                           {grup}
                         </option>
                       ))}
                     </select>
+                    {(formData.grup_unit || GRUP_LAINNYA) === GRUP_LAINNYA && (
+                      <input
+                        type="text"
+                        value={grupBaru}
+                        onChange={(e) => setGrupBaru(e.target.value)}
+                        maxLength={100}
+                        placeholder='Ketik nama grup sendiri, mis. "Jurusan Akuntansi"'
+                        className="mt-2 w-full px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-300"
+                      />
+                    )}
                     <p className="mt-1 text-xs text-gray-400">
                       Menentukan posisi unit di daftar &quot;Unit yang dituju&quot; pada Laporan
-                      Masuk. Berlaku untuk unit baru atau untuk memindahkan grup unit akun ini.
-                      Jika Anda memilih unit lain yang sudah terdaftar, grup unit itu tidak
-                      berubah.
+                      Masuk. Pilih &quot;Unit Lainnya&quot; lalu ketik nama grup untuk membuat
+                      grup baru, atau kosongkan agar tetap di Unit Lainnya. Berlaku untuk unit
+                      baru atau untuk memindahkan grup unit akun ini. Jika Anda memilih unit lain
+                      yang sudah terdaftar, grup unit itu tidak berubah.
                     </p>
                   </div>
                 )}

@@ -84,7 +84,9 @@ async function getKepalaUnit(req, res) {
 // (constants/unitsUmum.js) + nama unik di kepala_unit, sehingga saat nama
 // unit diganti, nama lama (hardcode) tetap tampil dan nama baru muncul
 // sebagai unit tambahan.
-// Urutan mengikuti id_unit (unit bawaan lebih dulu, unit baru di belakang).
+// Urutan: mengikuti id_unit (unit bawaan lebih dulu, unit baru di belakang),
+// tetapi grup "Unit Lainnya" selalu di paling bawah, supaya grup buatan admin
+// (mis. "Jurusan Akuntansi") tidak tertahan di bawahnya.
 // Bentuk respons tidak berubah: [{ grup, unit }].
 // ============================================================
 async function getDaftarUnit(req, res) {
@@ -93,7 +95,7 @@ async function getDaftarUnit(req, res) {
       `SELECT grup, nama_unit AS unit
        FROM unit_kerja
        WHERE aktif = 1
-       ORDER BY id_unit ASC`
+       ORDER BY (grup = 'Unit Lainnya') ASC, id_unit ASC`
     );
     return res.status(200).json({ success: true, data: rows });
   } catch (error) {
