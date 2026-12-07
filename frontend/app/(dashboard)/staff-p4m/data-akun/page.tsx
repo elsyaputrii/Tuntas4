@@ -137,7 +137,7 @@ export default function DataAkunPage() {
           email: formData.email,
           role: formData.role,
           nip: formData.nip,
-          unit: formData.unit,
+          unit: formData.role === "kepala_unit" ? formData.unit : undefined,
           grup_unit: formData.role === "kepala_unit" ? grupFinal || undefined : undefined,
           status: formData.status,
           password: formData.password || undefined,
@@ -149,7 +149,7 @@ export default function DataAkunPage() {
           password: formData.password || "",
           role: formData.role || "staff_p4m",
           nip: formData.nip,
-          unit: formData.unit,
+          unit: formData.role === "kepala_unit" ? formData.unit : undefined,
           grup_unit:
             formData.role === "kepala_unit" ? grupFinal || GRUP_LAINNYA : undefined,
           status: formData.status,
@@ -590,30 +590,44 @@ export default function DataAkunPage() {
                     className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-300"
                   />
                 </div>
-                <div className="col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-2">
-                    Unit <span className="text-rose-400">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="unit"
-                    value={formData.unit || ""}
-                    onChange={handleInputChange}
-                    required
-                    placeholder="Masukkan unit kerja"
-                    className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-300"
-                  />
-                </div>
+                {/* FIX: Unit hanya relevan untuk Kepala Unit, jadi hanya tampil &
+                    wajib diisi untuk role itu. */}
                 {formData.role === "kepala_unit" && (
                   <div className="col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Unit <span className="text-rose-400">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      name="unit"
+                      value={formData.unit || ""}
+                      onChange={handleInputChange}
+                      required
+                      placeholder="Masukkan unit kerja"
+                      className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-300"
+                    />
+                  </div>
+                )}
+                {/* FIX: Grup Unit selalu tampil (juga di Tambah Akun). Aktif hanya
+                    untuk role Kepala Unit; role lain tampil nonaktif + keterangan. */}
+                {(() => {
+                  const isKepalaUnit = formData.role === "kepala_unit";
+                  return (
+                  <div className="col-span-2">
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
                       Grup Unit
+                      {!isKepalaUnit && (
+                        <span className="text-sm text-gray-400 ml-2">
+                          (Pilih role Kepala Unit untuk mengaktifkan)
+                        </span>
+                      )}
                     </label>
                     <select
                       name="grup_unit"
                       value={formData.grup_unit || GRUP_LAINNYA}
                       onChange={handleInputChange}
-                      className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-300"
+                      disabled={!isKepalaUnit}
+                      className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-300 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
                     >
                       {pilihanGrup.map((grup) => (
                         <option key={grup} value={grup}>
@@ -621,7 +635,7 @@ export default function DataAkunPage() {
                         </option>
                       ))}
                     </select>
-                    {(formData.grup_unit || GRUP_LAINNYA) === GRUP_LAINNYA && (
+                    {isKepalaUnit && (formData.grup_unit || GRUP_LAINNYA) === GRUP_LAINNYA && (
                       <input
                         type="text"
                         value={grupBaru}
@@ -639,7 +653,8 @@ export default function DataAkunPage() {
                       jika grup di sini Anda ubah.
                     </p>
                   </div>
-                )}
+                  );
+                })()}
                 <div className="col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-2">
                     Password {!selectedUser && <span className="text-rose-400">*</span>}
