@@ -15,7 +15,7 @@ const bcrypt = require("bcryptjs");
 const fs = require("fs");
 const path = require("path");
 const { pool } = require("../config/db");
-const { UnitError, cariAtauBuatUnit, tentukanUnitAkun, normalisasiGrup } = require("../utils/unit");
+const { UnitError, cariAtauBuatUnit, tentukanUnitAkun, normalisasiGrup, bersihkanUnitYatim } = require("../utils/unit");
 
 // ✅ FIX: path absolut terpusat, sama dengan yang dipakai middleware
 // upload & server.js — lihat config/uploadDir.js untuk alasannya.
@@ -513,6 +513,13 @@ async function deleteUser(req, res) {
 
     await conn.beginTransaction();
 
+    // FIX: catat unit milik akun ini SEBELUM barisnya dihapus, supaya unitnya
+    // bisa dibersihkan dari daftar "Unit yang dituju" kalau jadi yatim.
+    const [unitAkun] = await conn.query(
+      "SELECT id_unit FROM kepala_unit WHERE id_pengguna = ?",
+      [id]
+    );
+
     // Tidak ada ON DELETE CASCADE di database — hapus manual dulu row
     // terkait di tabel profil per-role, biar NIP/email-nya nggak nyangkut
     // (nyangkut = bikin "Email atau NIP sudah dipakai" pas bikin akun baru).
@@ -521,6 +528,12 @@ async function deleteUser(req, res) {
     await conn.query("DELETE FROM ka_p4m WHERE id_pengguna = ?", [id]);
 
     await conn.query("DELETE FROM pengguna WHERE id_pengguna = ?", [id]);
+
+    // Unit yang tidak punya akun lagi dinonaktifkan (hilang dari dropdown
+    // "Unit yang dituju"). Unit bawaan & P4M tidak disentuh; laporan lama aman.
+    for (const row of unitAkun) {
+      await bersihkanUnitYatim(conn, row.id_unit);
+    }
 
     await conn.commit();
     return res.status(200).json({ success: true, message: "Akun berhasil dihapus." });

@@ -244,8 +244,8 @@ async function gantiNamaUnit(conn, idUnit, namaBaruInput, diubahOleh = null) {
 }
 
 // Nonaktifkan unit buatan admin yang sudah tidak punya akun (selain akun yang
-// sedang diedit) dan tidak punya laporan, supaya tidak jadi sisa di daftar
-// "Unit yang dituju". Unit bawaan (daftar resmi) dan P4M tidak pernah disentuh.
+// sedang diedit/dihapus), supaya tidak jadi sisa di daftar "Unit yang dituju".
+// Hanya menyembunyikan (aktif = 0): laporan lama tetap terhubung lewat id_unit. Unit bawaan (daftar resmi) dan P4M tidak pernah disentuh.
 async function bersihkanUnitYatim(conn, idUnit, kecualiIdPengguna = null) {
   if (!idUnit) return;
   const unit = await cariById(conn, idUnit);
@@ -259,12 +259,6 @@ async function bersihkanUnitYatim(conn, idUnit, kecualiIdPengguna = null) {
     [idUnit, kecualiIdPengguna ?? 0],
   );
   if (akun.n > 0) return;
-
-  const [[lap]] = await conn.query(
-    `SELECT COUNT(*) AS n FROM boxing_ketidaksesuaian WHERE id_unit = ?`,
-    [idUnit],
-  );
-  if (lap.n > 0) return;
 
   await conn.query(`UPDATE unit_kerja SET aktif = 0 WHERE id_unit = ?`, [idUnit]);
 }
