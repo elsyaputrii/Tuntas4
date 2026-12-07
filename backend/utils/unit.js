@@ -222,6 +222,32 @@ async function gantiNamaUnit(conn, idUnit, namaBaruInput, diubahOleh = null) {
   };
 }
 
+// Nonaktifkan unit buatan admin yang sudah tidak punya akun (selain akun yang
+// sedang diedit) dan tidak punya laporan, supaya tidak jadi sisa di daftar
+// "Unit yang dituju". Unit bawaan (daftar resmi) dan P4M tidak pernah disentuh.
+async function bersihkanUnitYatim(conn, idUnit, kecualiIdPengguna = null) {
+  if (!idUnit) return;
+  const unit = await cariById(conn, idUnit);
+  if (!unit || !unit.aktif || unit.kode_unit === KODE_P4M) return;
+
+  const bawaan = UNIT_GROUPS.flatMap((g) => g.units).map(namaKey);
+  if (bawaan.includes(namaKey(unit.nama_unit))) return;
+
+  const [[akun]] = await conn.query(
+    `SELECT COUNT(*) AS n FROM kepala_unit WHERE id_unit = ? AND id_pengguna <> ?`,
+    [idUnit, kecualiIdPengguna ?? 0],
+  );
+  if (akun.n > 0) return;
+
+  const [[lap]] = await conn.query(
+    `SELECT COUNT(*) AS n FROM boxing_ketidaksesuaian WHERE id_unit = ?`,
+    [idUnit],
+  );
+  if (lap.n > 0) return;
+
+  await conn.query(`UPDATE unit_kerja SET aktif = 0 WHERE id_unit = ?`, [idUnit]);
+}
+
 // Tentukan unit untuk sebuah akun Kepala Unit berdasarkan nama yang diisi
 // admin di form akun.
 //   - nama sama dengan unit akun saat ini        -> tidak ada perubahan
@@ -269,7 +295,20 @@ async function tentukanUnitAkun(
 
   const unitLain = await cariByNama(conn, nama);
   if (unitLain) {
-    return unitLain; // pindah akun ke unit yang sudah ada
+    // FIX: dulu grup dari dropdown diabaikan saat akun dipindah ke unit yang
+    // sudah ada, sehingga unit itu tetap di "Unit Lainnya".
+    // Form selalu mengirim grup akun saat ini. Kalau dropdown tidak diubah,
+    // grup sama dengan grup unit lama akun -> jangan disentuh.
+    // Kalau admin mengubahnya (mis. ke "Umum"), terapkan ke unit tujuan.
+    let target = unitLain;
+    if (grup && grup !== unitSaatIni.grup) {
+      target = await ubahGrupUnit(conn, unitLain, grup);
+    }
+    // Akun meninggalkan unit lama -> nonaktifkan kalau jadi yatim.
+    if (unitSaatIni.id_unit !== target.id_unit) {
+      await bersihkanUnitYatim(conn, unitSaatIni.id_unit, idPengguna);
+    }
+    return target; // pindah akun ke unit yang sudah ada
   }
 
   const hasil = await gantiNamaUnit(conn, unitSaatIni.id_unit, nama, diubahOleh);
@@ -314,5 +353,6 @@ module.exports = {
   cariAtauBuatUnit,
   gantiNamaUnit,
   tentukanUnitAkun,
+  bersihkanUnitYatim,
   cariPenerimaKepalaUnit,
 };

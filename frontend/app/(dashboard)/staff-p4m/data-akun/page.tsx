@@ -629,8 +629,8 @@ export default function DataAkunPage() {
                       Menentukan posisi unit di daftar &quot;Unit yang dituju&quot; pada Laporan
                       Masuk. Pilih &quot;Unit Lainnya&quot; lalu ketik nama grup untuk membuat
                       grup baru, atau kosongkan agar tetap di Unit Lainnya. Berlaku untuk unit
-                      baru atau untuk memindahkan grup unit akun ini. Jika Anda memilih unit lain
-                      yang sudah terdaftar, grup unit itu tidak berubah.
+baru, atau untuk memindahkan grup unit (juga unit yang sudah terdaftar)
+jika grup di sini Anda ubah.
                     </p>
                   </div>
                 )}
