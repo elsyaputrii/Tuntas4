@@ -81,10 +81,16 @@ export default function DataAkunPage() {
   };
 
   const filteredUsers = users.filter((user) => {
+    // FIX: pencarian sekarang juga mencakup Unit dan Grup Unit, supaya akun
+    // bisa dicari lewat nama unitnya (mis. "Program Studi Teknik Informatika").
+    const q = searchTerm.trim().toLowerCase();
     const matchesSearch =
-      user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.nip.includes(searchTerm);
+      !q ||
+      (user.name || "").toLowerCase().includes(q) ||
+      (user.email || "").toLowerCase().includes(q) ||
+      (user.nip || "").toLowerCase().includes(q) ||
+      (user.unit || "").toLowerCase().includes(q) ||
+      (user.grup_unit || "").toLowerCase().includes(q);
     const matchesRole = selectedRoleFilter === "all" || user.role === selectedRoleFilter;
     const matchesStatus = selectedStatus === "all" || user.status === selectedStatus;
     return matchesSearch && matchesRole && matchesStatus;
@@ -351,7 +357,7 @@ export default function DataAkunPage() {
               />
               <input
                 type="text"
-                placeholder="Cari nama, email, atau NIP..."
+                placeholder="Cari nama, email, NIP, atau unit..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-10 pr-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-300"
@@ -629,8 +635,8 @@ export default function DataAkunPage() {
                       Menentukan posisi unit di daftar &quot;Unit yang dituju&quot; pada Laporan
                       Masuk. Pilih &quot;Unit Lainnya&quot; lalu ketik nama grup untuk membuat
                       grup baru, atau kosongkan agar tetap di Unit Lainnya. Berlaku untuk unit
-baru, atau untuk memindahkan grup unit (juga unit yang sudah terdaftar)
-jika grup di sini Anda ubah.
+                      baru, atau untuk memindahkan grup unit (juga unit yang sudah terdaftar)
+                      jika grup di sini Anda ubah.
                     </p>
                   </div>
                 )}

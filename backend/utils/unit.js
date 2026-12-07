@@ -141,11 +141,32 @@ async function buatUnit(conn, nama, grup = "Unit Lainnya") {
   };
 }
 
+// Unit yang pernah dinonaktifkan (mis. sisa percobaan) harus aktif lagi begitu
+// dipakai akun. Kalau tidak, unit tetap tersembunyi dari daftar "Unit yang dituju".
+async function pastikanAktif(conn, unit) {
+  if (!unit || unit.aktif) return unit;
+  await conn.query(`UPDATE unit_kerja SET aktif = 1 WHERE id_unit = ?`, [
+    unit.id_unit,
+  ]);
+  return { ...unit, aktif: 1 };
+}
+
 // Cari unit dengan nama ini; kalau belum ada, buat unit baru di grup yang
-// dipilih. Unit yang sudah ada TIDAK diubah grupnya di sini.
+// dipilih.
+// FIX: kalau unit SUDAH ada:
+//   - unit nonaktif diaktifkan lagi (dulu tetap tersembunyi);
+//   - grup pilihan admin diterapkan (dulu diabaikan). Pilihan default
+//     "Unit Lainnya" tidak dipakai untuk memindahkan unit yang sudah
+//     punya grup, supaya grup unit tidak turun tanpa sengaja.
 async function cariAtauBuatUnit(conn, nama, grup = GRUP_LAINNYA) {
   const ada = await cariByNama(conn, nama);
-  if (ada) return ada;
+  if (ada) {
+    let unit = await pastikanAktif(conn, ada);
+    if (grup && grup !== GRUP_LAINNYA) {
+      unit = await ubahGrupUnit(conn, unit, grup);
+    }
+    return unit;
+  }
   return buatUnit(conn, nama, grup || GRUP_LAINNYA);
 }
 
@@ -290,7 +311,7 @@ async function tentukanUnitAkun(
   }
 
   if (namaKey(nama) === namaKey(unitSaatIni.nama_unit)) {
-    return ubahGrupUnit(conn, unitSaatIni, grup);
+    return ubahGrupUnit(conn, await pastikanAktif(conn, unitSaatIni), grup);
   }
 
   const unitLain = await cariByNama(conn, nama);
@@ -300,9 +321,9 @@ async function tentukanUnitAkun(
     // Form selalu mengirim grup akun saat ini. Kalau dropdown tidak diubah,
     // grup sama dengan grup unit lama akun -> jangan disentuh.
     // Kalau admin mengubahnya (mis. ke "Umum"), terapkan ke unit tujuan.
-    let target = unitLain;
+    let target = await pastikanAktif(conn, unitLain);
     if (grup && grup !== unitSaatIni.grup) {
-      target = await ubahGrupUnit(conn, unitLain, grup);
+      target = await ubahGrupUnit(conn, target, grup);
     }
     // Akun meninggalkan unit lama -> nonaktifkan kalau jadi yatim.
     if (unitSaatIni.id_unit !== target.id_unit) {
