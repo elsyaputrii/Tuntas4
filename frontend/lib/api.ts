@@ -111,6 +111,10 @@ export const stafApi = {
   getLaporanMasuk: () =>
     apiFetch("/staf/laporan"),
 
+  // Hapus laporan + semua turunannya (juga hilang dari Cek Status)
+  hapusLaporan: (id_laporan: number) =>
+    apiFetch(`/staf/laporan/${id_laporan}`, { method: "DELETE" }),
+
   getKepalaUnit: () =>
     apiFetch("/staf/kepala-unit"),
 

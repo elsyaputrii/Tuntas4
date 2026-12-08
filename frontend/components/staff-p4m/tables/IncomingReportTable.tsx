@@ -9,6 +9,7 @@ import {
   Calendar,
   Image as ImageIcon,
   CheckCircle2,
+  Trash2,
 } from "lucide-react";
 import { DAFTAR_UNIT_UMUM } from "@/lib/unitsUmum";
 import { PeriodFilterBar, isInPeriodFilter, labelPeriodFilter, type FilterMode } from "@/components/shared/PeriodFilterBar";
@@ -263,6 +264,8 @@ export default function IncomingReportTable() {
   const [filterMode, setFilterMode] = useState<FilterMode>("semua");
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
  const [daftarUnit, setDaftarUnit] = useState<UnitItem[]>([]);
+  const [hapusTarget, setHapusTarget] = useState<LaporanMasuk | null>(null);
+  const [loadingHapus, setLoadingHapus] = useState(false);
 
   useEffect(() => {
     fetchData();
@@ -334,6 +337,31 @@ export default function IncomingReportTable() {
     }
   }
 
+  // Hapus laporan (mis. laporan percobaan). Ikut terhapus dari Cek Status.
+  async function handleHapus() {
+    if (!hapusTarget) return;
+    const target = hapusTarget;
+    try {
+      setLoadingHapus(true);
+      setError("");
+      await stafApi.hapusLaporan(target.id_laporan);
+      setLaporan((prev) => prev.filter((l) => l.id_laporan !== target.id_laporan));
+      setSelectedUnit((prev) => {
+        const next = { ...prev };
+        delete next[target.id_laporan];
+        return next;
+      });
+      setSuccessMsg(`${target.kode_laporan} berhasil dihapus.`);
+      setTimeout(() => setSuccessMsg(""), 5000);
+      setHapusTarget(null);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Gagal menghapus laporan.");
+      setTimeout(() => setError(""), 4000);
+    } finally {
+      setLoadingHapus(false);
+    }
+  }
+
   const laporanTampil = useMemo(() => {
     const filtered = laporan.filter((item) =>
       isInPeriodFilter(filterMode, selectedDate, toLocalDate, getTanggalIso(item))
@@ -366,6 +394,43 @@ export default function IncomingReportTable() {
   return (
     <>
       {modalSrc && <ImageModal src={modalSrc} onClose={() => setModalSrc(null)} />}
+
+      {hapusTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md bg-white p-6 shadow-xl border-2 border-black">
+            <h3 className="font-bold uppercase text-sm mb-2 flex items-center gap-2">
+              <Trash2 size={16} className="text-red-600" /> Hapus laporan?
+            </h3>
+            <p className="text-xs text-gray-700 leading-relaxed">
+              Laporan <b>{hapusTarget.kode_laporan}</b> akan dihapus permanen,
+              termasuk data pengirimannya ke unit, rancangan tindakan, hasil
+              pelaksanaan, dan lampirannya. Kode laporan ini juga tidak bisa
+              dicek lagi di halaman Cek Status. Tindakan ini{" "}
+              <b>tidak bisa dibatalkan</b>.
+            </p>
+            <div className="mt-3 border border-gray-300 bg-gray-50 p-3 text-xs max-h-24 overflow-auto whitespace-pre-wrap">
+              {hapusTarget.deskripsi}
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                onClick={() => setHapusTarget(null)}
+                disabled={loadingHapus}
+                className="border border-black px-4 py-2 text-xs font-bold uppercase hover:bg-gray-100 disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                onClick={handleHapus}
+                disabled={loadingHapus}
+                className="bg-red-600 text-white px-4 py-2 text-xs font-bold uppercase hover:bg-red-700 disabled:opacity-50"
+              >
+                {loadingHapus ? "Menghapus..." : "Ya, Hapus"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
 
       {/* FILTER PERIODE */}
       <div className="mb-3 px-3">
@@ -460,6 +525,12 @@ export default function IncomingReportTable() {
                     >
                       {loadingKirim === item.id_laporan ? "MENGIRIM..." : "KIRIM"}
                     </button>
+                    <button
+                      onClick={() => setHapusTarget(item)}
+                      className="w-full border border-red-300 text-red-600 py-1.5 font-bold hover:bg-red-50 transition-all uppercase text-[10px] tracking-widest inline-flex items-center justify-center gap-1"
+                    >
+                      <Trash2 size={12} /> Hapus Laporan
+                    </button>
                   </div>
                 </div>
               ))
@@ -518,6 +589,12 @@ export default function IncomingReportTable() {
                     className="w-full bg-blue-600 text-white py-2.5 font-bold shadow-md hover:bg-blue-700 transition-all uppercase text-xs tracking-widest disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {loadingKirim === item.id_laporan ? "MENGIRIM..." : "KIRIM"}
+                  </button>
+                  <button
+                    onClick={() => setHapusTarget(item)}
+                    className="w-full border border-red-300 text-red-600 py-2 font-bold hover:bg-red-50 transition-all uppercase text-[10px] tracking-widest inline-flex items-center justify-center gap-1"
+                  >
+                    <Trash2 size={12} /> Hapus Laporan
                   </button>
                 </div>
               ))

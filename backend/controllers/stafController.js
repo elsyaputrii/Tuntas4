@@ -1220,8 +1220,134 @@ async function setApprovalStaf(req, res) {
 // ============================================================
 // EXPORT SEMUA FUNGSI
 // ============================================================
+// ============================================================
+// HAPUS LAPORAN (Staf P4M)
+// Menghapus 1 laporan BESERTA semua turunannya (distribusi ke unit,
+// rancangan, pelaksanaan, pemantauan, draft, notifikasi, file lampiran),
+// sehingga di halaman "Cek Status" kode laporannya juga tidak ditemukan lagi.
+// Dijalankan dalam 1 transaksi: kalau ada yang gagal, tidak ada yang terhapus.
+// ============================================================
+
+// Hapus baris dari SEMUA tabel (selain `kecuali`) yang punya kolom `kolom`
+// dengan nilai di `ids`. Cara ini otomatis ikut menghapus tabel turunan
+// yang tidak tertulis di kode (mis. review/pemantauan), tanpa bergantung
+// pada ON DELETE CASCADE di database.
+async function hapusBerdasarkanKolom(conn, kolom, ids, kecuali = []) {
+  if (!ids.length) return;
+  const [tabel] = await conn.query(
+    `SELECT DISTINCT c.TABLE_NAME AS nama
+     FROM information_schema.COLUMNS c
+     JOIN information_schema.TABLES t
+       ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+     WHERE c.TABLE_SCHEMA = DATABASE()
+       AND c.COLUMN_NAME = ?
+       AND t.TABLE_TYPE = 'BASE TABLE'`,
+    [kolom]
+  );
+  for (const { nama } of tabel) {
+    if (kecuali.includes(nama)) continue;
+    await conn.query(`DELETE FROM \`${nama}\` WHERE \`${kolom}\` IN (?)`, [ids]);
+  }
+}
+
+// Hapus file lampiran dari folder upload (aman: hanya nama file, tanpa path).
+function hapusFileLampiran(namaFile) {
+  if (!namaFile || typeof namaFile !== "string") return;
+  const aman = path.basename(namaFile);
+  fs.promises.unlink(path.join(UPLOAD_DIR, aman)).catch(() => {});
+}
+
+async function hapusLaporan(req, res) {
+  const id_laporan = Number(req.params.id);
+  if (!Number.isInteger(id_laporan) || id_laporan <= 0) {
+    return res.status(400).json({ success: false, message: "ID laporan tidak valid." });
+  }
+
+  const conn = await pool.getConnection();
+  const fileUntukDihapus = [];
+  try {
+    await conn.beginTransaction();
+
+    const [lapRows] = await conn.query(
+      `SELECT id_laporan, kode_laporan, lampiran
+       FROM laporan_ketidaksesuaian WHERE id_laporan = ? FOR UPDATE`,
+      [id_laporan]
+    );
+    if (lapRows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ success: false, message: "Laporan tidak ditemukan." });
+    }
+    const laporan = lapRows[0];
+    if (laporan.lampiran) fileUntukDihapus.push(laporan.lampiran);
+
+    // Kumpulkan id turunan
+    const [boxRows] = await conn.query(
+      `SELECT id_boxing FROM boxing_ketidaksesuaian WHERE id_laporan = ?`,
+      [id_laporan]
+    );
+    const boxingIds = boxRows.map((r) => r.id_boxing);
+
+    let pelaksanaanIds = [];
+    let rancanganIds = [];
+    if (boxingIds.length > 0) {
+      const [pel] = await conn.query(
+        `SELECT id_pelaksanaan, lampiran FROM pelaksanaan_tindakan WHERE id_boxing IN (?)`,
+        [boxingIds]
+      );
+      pelaksanaanIds = pel.map((r) => r.id_pelaksanaan);
+      pel.forEach((r) => r.lampiran && fileUntukDihapus.push(r.lampiran));
+
+      const [ran] = await conn.query(
+        `SELECT id_rancangan FROM rancangan_tindakan WHERE id_boxing IN (?)`,
+        [boxingIds]
+      );
+      rancanganIds = ran.map((r) => r.id_rancangan);
+    }
+
+    // Hapus dari yang paling "bawah" ke atas
+    await hapusBerdasarkanKolom(conn, "id_pelaksanaan", pelaksanaanIds, ["pelaksanaan_tindakan"]);
+    await hapusBerdasarkanKolom(conn, "id_rancangan", rancanganIds, ["rancangan_tindakan"]);
+    await hapusBerdasarkanKolom(conn, "id_boxing", boxingIds, ["boxing_ketidaksesuaian"]);
+    await conn.query(`DELETE FROM boxing_ketidaksesuaian WHERE id_laporan = ?`, [id_laporan]);
+    await hapusBerdasarkanKolom(conn, "id_laporan", [id_laporan], [
+      "laporan_ketidaksesuaian",
+      "boxing_ketidaksesuaian",
+    ]);
+
+    // Notifikasi yang menyebut kode laporan ini ikut dibersihkan
+    await conn.query(`DELETE FROM notifikasi WHERE pesan LIKE ?`, [
+      `%${laporan.kode_laporan}%`,
+    ]);
+
+    await conn.query(`DELETE FROM laporan_ketidaksesuaian WHERE id_laporan = ?`, [id_laporan]);
+
+    await conn.commit();
+
+    // File dihapus setelah commit supaya kalau transaksi gagal file tetap aman
+    fileUntukDihapus.forEach(hapusFileLampiran);
+
+    console.log(
+      `🗑️ Laporan ${laporan.kode_laporan} (id ${id_laporan}) dihapus oleh pengguna ${req.user?.id ?? "?"}`
+    );
+    return res.status(200).json({
+      success: true,
+      message: `Laporan ${laporan.kode_laporan} berhasil dihapus.`,
+    });
+  } catch (error) {
+    await conn.rollback();
+    console.error("Error hapusLaporan:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Gagal menghapus laporan. Tidak ada data yang diubah.",
+    });
+  } finally {
+    conn.release();
+  }
+}
+
 module.exports = {
   getLaporanMasuk,
+  hapusLaporan,
   getKepalaUnit,
   getDaftarUnit,
   distribusiLaporan,

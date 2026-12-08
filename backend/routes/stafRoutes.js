@@ -6,6 +6,7 @@ const uploadExcel = require("../middleware/excelUploadMiddleware");
 const upload      = require("../middleware/uploadMiddleware");
 const {
   getLaporanMasuk,
+  hapusLaporan,
   getKepalaUnit,
   getDaftarUnit,
   distribusiLaporan,
@@ -27,6 +28,7 @@ router.use(authMiddleware);
 
 // ── Tab Laporan Masuk (khusus Staf P4M) ──────────────────
 router.get("/laporan",     roleMiddleware("staf_p4m"), getLaporanMasuk);
+router.delete("/laporan/:id", roleMiddleware("staf_p4m"), hapusLaporan);
 router.get("/kepala-unit", roleMiddleware("staf_p4m"), getKepalaUnit);
 router.get("/daftar-unit", roleMiddleware("staf_p4m"), getDaftarUnit);
 router.post("/boxing",     roleMiddleware("staf_p4m"), distribusiLaporan);
