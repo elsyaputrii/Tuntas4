@@ -449,7 +449,7 @@ export default function DataAkunPage() {
                   <td className="px-6 py-4 text-sm text-gray-600">{user.unit}</td>
                   <td className="px-6 py-4">
                     <span
-                      className={`px-3 py-1 text-xs rounded-full font-medium border ${
+                      className={`inline-block whitespace-nowrap px-3 py-1 text-xs rounded-full font-medium border ${
                         user.status === "active"
                           ? "bg-emerald-50 text-emerald-600 border-emerald-200"
                           : "bg-rose-50 text-rose-600 border-rose-200"

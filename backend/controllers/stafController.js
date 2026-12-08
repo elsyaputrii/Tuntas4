@@ -92,10 +92,21 @@ async function getKepalaUnit(req, res) {
 async function getDaftarUnit(req, res) {
   try {
     const [rows] = await pool.query(
-      `SELECT grup, nama_unit AS unit
-       FROM unit_kerja
-       WHERE aktif = 1
-       ORDER BY (grup = 'Unit Lainnya') ASC, id_unit ASC`
+      // Unit hanya tampil kalau punya minimal satu akun Kepala Unit yang aktif.
+      // Tanpa akun, atau semua akunnya tidak aktif -> disembunyikan.
+      // Pengecualian: unit P4M (ditangani Ka P4M, boleh tanpa akun Kepala Unit).
+      `SELECT uk.grup, uk.nama_unit AS unit
+       FROM unit_kerja uk
+       WHERE uk.aktif = 1
+         AND (
+           uk.kode_unit = 'P4M'
+           OR EXISTS (
+             SELECT 1 FROM kepala_unit k
+             JOIN pengguna p ON p.id_pengguna = k.id_pengguna
+             WHERE k.id_unit = uk.id_unit AND p.status = 'active'
+           )
+         )
+       ORDER BY (uk.grup = 'Unit Lainnya') ASC, uk.id_unit ASC`
     );
     return res.status(200).json({ success: true, data: rows });
   } catch (error) {

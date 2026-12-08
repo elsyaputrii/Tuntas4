@@ -262,7 +262,7 @@ export default function IncomingReportTable() {
   const [modalSrc, setModalSrc] = useState<string | null>(null);
   const [filterMode, setFilterMode] = useState<FilterMode>("semua");
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
-  const [daftarUnit, setDaftarUnit] = useState<UnitItem[]>(DAFTAR_UNIT_DEFAULT);
+ const [daftarUnit, setDaftarUnit] = useState<UnitItem[]>([]);
 
   useEffect(() => {
     fetchData();
@@ -272,13 +272,17 @@ export default function IncomingReportTable() {
   // Ambil daftar unit dari server (bawaan + unit dari akun Kepala Unit).
   // Kalau gagal, tetap pakai daftar bawaan.
   async function fetchDaftarUnit() {
-    try {
-      const res = await stafApi.getDaftarUnit();
-      if (Array.isArray(res?.data) && res.data.length > 0) setDaftarUnit(res.data);
-    } catch (err) {
-      console.error("Gagal memuat daftar unit:", err);
-    }
+  try {
+    const res = await stafApi.getDaftarUnit();
+    // Pakai hasil server apa adanya (juga kalau kosong). Daftar bawaan
+    // hanya dipakai kalau server gagal, bukan saat tidak ada unit aktif.
+    if (Array.isArray(res?.data)) setDaftarUnit(res.data);
+    else setDaftarUnit(DAFTAR_UNIT_DEFAULT);
+  } catch (err) {
+    console.error("Gagal memuat daftar unit:", err);
+    setDaftarUnit(DAFTAR_UNIT_DEFAULT);
   }
+}
 
   async function fetchData() {
     try {
