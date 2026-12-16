@@ -9,7 +9,7 @@ import {
   fmtTgl, toLocalDate, sameDay, sameWeekOfMonth, getWeekOfMonth,
   getMonthWeeks, labelStatusLengkap, parseTglArsip,
 } from "@/lib/exportHelpers";
-import type { RekapItem, ProsesItem, ArsipItem } from "@/lib/exportTypes";
+import type { RekapItem, ProsesItem, ArsipItem, LaporanMasukItem } from "@/lib/exportTypes";
 import {
   CheckCircle2,
   Clock,
@@ -997,7 +997,14 @@ export default function RecapitulationTable() {
               }
 
               const labelPeriode = semua ? undefined : labelFilter[filterMode];
-              await exportExcel(filteredRekap, filteredDipantau, arsipExport, tahunFilter, labelPeriode);
+              // Laporan yang belum diproses (masih di menu "Laporan Masuk") → kolom "Tidak Ditindaklanjuti"
+              let laporanMasuk: LaporanMasukItem[] = [];
+              try {
+                const masukRes = await stafApi.getLaporanMasuk();
+                laporanMasuk = (masukRes.data ?? []).filter((m: LaporanMasukItem) => isInFilter(m.created_at ?? null));
+              } catch { /* nonfatal */ }
+
+              await exportExcel(filteredRekap, filteredDipantau, arsipExport, tahunFilter, labelPeriode, laporanMasuk);
             } finally {
               setTimeout(()=>setExportingExcelLoading(false),1200);
             }

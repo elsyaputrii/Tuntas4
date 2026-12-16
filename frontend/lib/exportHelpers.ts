@@ -285,3 +285,45 @@ export const BORANG_REKAP_NOMOR   = "No.BO.34.3.1-V7";
 export const BORANG_REKAP_JUDUL   = "Borang Pengelolaan Ketidaksesuaian dan Tindakan Perbaikan/Pencegahan";
 export const BORANG_REKAP_TANGGAL = "27 Oktober 2026";
 export const JUDUL_LAPORAN_REKAP  = "LAPORAN KETIDAKSESUAIAN DAN TINDAKAN PERBAIKAN/PENCEGAHAN";
+
+// ─────────────────────────────────────────────────────────────
+// ✅ BARU: rekap per JENIS laporan (format borang BO.34.3.1-V7, sheet
+// "Rekapitulasi Ketidaksesuaian"). Dipakai Excel & tabel di halaman web
+// supaya angkanya selalu sama.
+//   open  = laporan yang sedang ditindaklanjuti / dalam proses
+//   close = laporan yang sudah selesai
+//   tidak = laporan yang belum diproses (masih di menu "Laporan Masuk")
+// Jenis laporan diambil dari yang dipilih civitas saat mengadu.
+// ─────────────────────────────────────────────────────────────
+export const KATEGORI_REKAP = ["Pengaduan", "Kritik", "Saran/Masukan", "dll....."] as const;
+export type KategoriRekap = (typeof KATEGORI_REKAP)[number];
+
+export interface BarisRekapJenis {
+  label: KategoriRekap;
+  open: number;
+  close: number;
+  tidak: number;
+}
+
+export interface ItemRekapJenis {
+  jenis: string | null | undefined;
+  status: "open" | "close" | "tidak";
+}
+
+/** "pengaduan" → Pengaduan, "kritik" → Kritik, "masukan"/"saran" → Saran/Masukan, lainnya → dll..... */
+export function kategoriRekap(jenis: string | null | undefined): KategoriRekap {
+  const j = (jenis ?? "").toLowerCase();
+  if (j.includes("pengaduan")) return "Pengaduan";
+  if (j.includes("kritik"))    return "Kritik";
+  if (j.includes("masukan") || j.includes("saran")) return "Saran/Masukan";
+  return "dll.....";
+}
+
+export function hitungRekapJenis(items: ItemRekapJenis[]): BarisRekapJenis[] {
+  const hasil: BarisRekapJenis[] = KATEGORI_REKAP.map((label) => ({ label, open: 0, close: 0, tidak: 0 }));
+  items.forEach((it) => {
+    const baris = hasil.find((h) => h.label === kategoriRekap(it.jenis))!;
+    baris[it.status]++;
+  });
+  return hasil;
+}

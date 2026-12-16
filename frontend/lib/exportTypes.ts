@@ -65,3 +65,12 @@ export interface ArsipItem {
   lampiran_laporan?: string | null;
   lampiran_hasil?: string | null;
 }
+
+/** Laporan yang masih di menu "Laporan Masuk" (status "menunggu", belum didistribusikan/diproses).
+ *  Dihitung sebagai "Jumlah Tidak Ditindaklanjuti" di sheet Rekapitulasi Ketidaksesuaian. */
+export interface LaporanMasukItem {
+  id_laporan: number;
+  kode_laporan: string;
+  jenis_laporan: string | null;
+  created_at?: string | null;
+}
