@@ -295,7 +295,7 @@ export const JUDUL_LAPORAN_REKAP  = "LAPORAN KETIDAKSESUAIAN DAN TINDAKAN PERBAI
 //   tidak = laporan yang belum diproses (masih di menu "Laporan Masuk")
 // Jenis laporan diambil dari yang dipilih civitas saat mengadu.
 // ─────────────────────────────────────────────────────────────
-export const KATEGORI_REKAP = ["Pengaduan", "Kritik", "Saran/Masukan", "dll....."] as const;
+export const KATEGORI_REKAP = ["Pengaduan", "Kritik", "Saran/Masukan"] as const;
 export type KategoriRekap = (typeof KATEGORI_REKAP)[number];
 
 export interface BarisRekapJenis {
@@ -310,20 +310,21 @@ export interface ItemRekapJenis {
   status: "open" | "close" | "tidak";
 }
 
-/** "pengaduan" → Pengaduan, "kritik" → Kritik, "masukan"/"saran" → Saran/Masukan, lainnya → dll..... */
-export function kategoriRekap(jenis: string | null | undefined): KategoriRekap {
+/** "pengaduan" → Pengaduan, "kritik" → Kritik, "masukan"/"saran" → Saran/Masukan, lainnya → null (tidak dihitung) */
+export function kategoriRekap(jenis: string | null | undefined): KategoriRekap | null {
   const j = (jenis ?? "").toLowerCase();
   if (j.includes("pengaduan")) return "Pengaduan";
   if (j.includes("kritik"))    return "Kritik";
   if (j.includes("masukan") || j.includes("saran")) return "Saran/Masukan";
-  return "dll.....";
+  return null;
 }
 
 export function hitungRekapJenis(items: ItemRekapJenis[]): BarisRekapJenis[] {
   const hasil: BarisRekapJenis[] = KATEGORI_REKAP.map((label) => ({ label, open: 0, close: 0, tidak: 0 }));
   items.forEach((it) => {
-    const baris = hasil.find((h) => h.label === kategoriRekap(it.jenis))!;
-    baris[it.status]++;
+    const kat = kategoriRekap(it.jenis);
+    const baris = kat ? hasil.find((h) => h.label === kat) : undefined;
+    if (baris) baris[it.status]++;
   });
   return hasil;
 }

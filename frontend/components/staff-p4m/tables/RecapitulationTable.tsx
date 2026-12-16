@@ -975,17 +975,18 @@ export default function RecapitulationTable() {
               const idsSelesai = new Set(rekapData.map(d=>d.id_boxing));
               const filteredDipantau = prosesData.filter(p=>!idsSelesai.has(p.id_boxing)&&isInFilter(p.created_at??null));
 
-              // ✅ FIX: mode "Semua" → ambil SEMUA arsip (semua tahun) & jangan paksa 1 tahun.
-              // Sebelumnya tahunFilter selalu diisi → export selalu tergabung 1 sheet & arsip tahun lain hilang.
+              // Arsip HANYA untuk tahun yang dituju (tahun dari tanggal yang dipilih; mode "Semua" → tahun berjalan).
+              // Arsip tahun lain (mis. 2025) baru ikut ke Excel kalau tahun itu yang dipilih.
               const semua = filterMode === "semua";
               const tahunFilter = semua ? undefined : selectedDate.getFullYear();
+              const tahunArsip  = tahunFilter ?? new Date().getFullYear();
               const bulanFilter = (filterMode === "bulanan" || filterMode === "mingguan" || filterMode === "harian")
                 ? selectedDate.getMonth() + 1 : undefined;
 
               let arsipExport: ArsipItem[] = [];
               try {
-                const arsipRes = await stafApi.getArsipRekap(tahunFilter, bulanFilter);
-                arsipExport = arsipRes.data ?? [];
+                const arsipRes = await stafApi.getArsipRekap(tahunArsip, bulanFilter);
+                arsipExport = (arsipRes.data ?? []).filter((a: ArsipItem) => Number(a.tahun) === tahunArsip);
               } catch { /* nonfatal */ }
 
               // harian/mingguan: backend hanya menyaring per bulan → saring lagi per hari/minggu di sini

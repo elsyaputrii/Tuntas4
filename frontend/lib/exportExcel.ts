@@ -17,7 +17,6 @@ import {
   labelStatusReview,
   labelStatusBoxing,
   parseTglArsip,
-  arsipSelesai,
   hitungRekapJenis,
   type ItemRekapJenis,
   BORANG_REKAP_NOMOR,
@@ -254,14 +253,21 @@ export async function exportExcel(
   const selesaiBoxingIds = new Set(rekapData.map((d) => d.id_boxing));
   const dipantauData     = prosesData.filter((p) => !selesaiBoxingIds.has(p.id_boxing));
 
-  // Arsip (data tahun lalu hasil upload) ikut dihitung — sama dengan sheet arsip di file ini
-  // & dengan tabel rekap di halaman web. Kalau mode 1 tahun, hanya arsip tahun itu.
-  const arsipDihitung = tahunFilter ? arsipData.filter((a) => a.tahun === tahunFilter) : arsipData;
-  const arsipSelesaiCount = arsipDihitung.filter((a) => arsipSelesai(a.status_boxing, a.status_review)).length;
+  // ── Rekap dihitung dari LAPORAN CIVITAS (tabel laporan_ketidaksesuaian), BUKAN dari arsip ──
+  // Jenis (pengaduan / kritik / masukan) = pilihan civitas saat mengadu. 1 laporan dihitung 1 kali.
+  //   tidak = belum diproses (masih di menu "Laporan Masuk")
+  //   close = sudah selesai
+  //   open  = sedang ditindaklanjuti / dalam proses (menang atas close kalau laporan dilanjutkan lagi)
+  const statusPerLaporan = new Map<number, ItemRekapJenis>();
+  laporanMasukData.forEach((m) => statusPerLaporan.set(m.id_laporan, { jenis: m.jenis_laporan, status: "tidak" }));
+  rekapData.forEach((d)        => statusPerLaporan.set(d.id_laporan, { jenis: d.jenis_laporan, status: "close" }));
+  dipantauData.forEach((p)     => statusPerLaporan.set(p.id_laporan, { jenis: p.jenis_laporan, status: "open" }));
+  const itemRekap = [...statusPerLaporan.values()];
+  const hitung = (st: ItemRekapJenis["status"]) => itemRekap.filter((i) => i.status === st).length;
 
-  const jumlahDitindaklanjuti = rekapData.length + arsipSelesaiCount;
-  const jumlahMenunggu        = dipantauData.length + (arsipDihitung.length - arsipSelesaiCount);
-  const jumlahBelumDiproses   = laporanMasukData.length;
+  const jumlahDitindaklanjuti = hitung("close");
+  const jumlahMenunggu        = hitung("open");
+  const jumlahBelumDiproses   = hitung("tidak");
   const totalSemua            = jumlahDitindaklanjuti + jumlahMenunggu + jumlahBelumDiproses;
 
   const tglExport = new Date().toLocaleDateString("id-ID", {
@@ -356,18 +362,6 @@ export async function exportExcel(
   // ══════════════════════════════════════════════════════════
   {
     const KUNING = "FFFFFF00";
-    // Jenis (pengaduan/kritik/masukan) = pilihan civitas saat mengadu.
-    //  Open  = sedang ditindaklanjuti / dalam proses    Close = sudah selesai
-    //  Tidak = belum diproses (masih di menu Laporan Masuk)
-    const itemRekap: ItemRekapJenis[] = [
-      ...rekapData.map((d) => ({ jenis: d.jenis_laporan, status: "close" as const })),
-      ...dipantauData.map((p) => ({ jenis: p.jenis_laporan, status: "open" as const })),
-      ...arsipDihitung.map((a) => ({
-        jenis: a.jenis_laporan,
-        status: arsipSelesai(a.status_boxing, a.status_review) ? ("close" as const) : ("open" as const),
-      })),
-      ...laporanMasukData.map((m) => ({ jenis: m.jenis_laporan, status: "tidak" as const })),
-    ];
     const rekapJenis = hitungRekapJenis(itemRekap);
 
     const labelThn = tahunFilter
@@ -375,7 +369,6 @@ export async function exportExcel(
       : (() => {
           const th = new Set<number>();
           [...rekapData, ...dipantauData, ...laporanMasukData].forEach((x) => { if (x.created_at) th.add(new Date(x.created_at).getFullYear()); });
-          arsipDihitung.forEach((a) => th.add(a.tahun));
           const u = [...th].sort((a, b) => a - b);
           if (!u.length) return String(new Date().getFullYear());
           return u.length === 1 ? String(u[0]) : `${u[0]} – ${u[u.length - 1]}`;
@@ -463,7 +456,7 @@ export async function exportExcel(
         const cell = wsRek.getCell(r, c + 1);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         cell.value = v as any;
-        cell.font = { name: "Times New Roman", size: 11, italic: b.label === "dll....." };
+        cell.font = { name: "Times New Roman", size: 11 };
         cell.border = semuaBorder();
         cell.alignment = c === 0
           ? { horizontal: "left", vertical: "middle", indent: 0 }
@@ -502,7 +495,7 @@ export async function exportExcel(
     // Catatan cara hitung
     wsRek.mergeCells(`A${DT + 2}:E${DT + 2}`);
     const cat = wsRek.getCell(`A${DT + 2}`);
-    cat.value = "Open = sedang ditindaklanjuti/dalam proses · Close = sudah selesai · Tidak Ditindaklanjuti = belum diproses (masih di Laporan Masuk) · Persentase = Close ÷ jumlah pelaporan";
+    cat.value = "Open = sedang ditindaklanjuti/dalam proses · Close = sudah selesai · Tidak Ditindaklanjuti = belum diproses (masih di Laporan Masuk) · Persentase = Close ÷ jumlah pelaporan · Data dari laporan civitas (tidak termasuk arsip)";
     cat.font = { italic: true, size: 9, name: "Arial", color: { argb: "FF6B7280" } };
     cat.alignment = { wrapText: true, vertical: "top" };
     wsRek.getRow(DT + 2).height = 26;
