@@ -15,6 +15,8 @@ const kepalaUnitRoutes     = require("./routes/kepalaUnitRoutes");
 const kaP4MRoutes          = require("./routes/kaP4MRoutes");
 const userRoutes           = require("./routes/userRoutes");
 const notifikasiRoutes     = require("./routes/notifikasiRoutes");
+const pengingatRoutes      = require("./routes/pengingatRoutes");
+const { mulaiPenjadwalPengingat } = require("./utils/pengingat");
 
 const app  = express();
 const PORT = process.env.PORT || 5000;
@@ -84,6 +86,7 @@ app.use("/api/kepala-unit", kepalaUnitRoutes);
 app.use("/api/ka-p4m",      kaP4MRoutes);
 app.use("/api/users",       userRoutes);
 app.use("/api/notifikasi",  notifikasiRoutes);
+app.use("/api/pengingat",    pengingatRoutes);
 
 app.get("/", (req, res) => {
   res.json({ success: true, message: "TUNTAS4 Backend API berjalan 🚀" });
@@ -101,6 +104,8 @@ async function startServer() {
   await testConnection();
   app.listen(PORT, () => {
     console.log(`🚀 Server jalan di http://localhost:${PORT}`);
+    // ⏰ Pengingat otomatis via email (jalan di latar belakang)
+    mulaiPenjadwalPengingat();
   });
 }
 startServer();

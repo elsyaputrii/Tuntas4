@@ -19,6 +19,7 @@ const crypto = require("crypto");
 const UPLOAD_DIR = require("../config/uploadDir");
 const { pool } = require("../config/db");
 const { notifikasiUntukPengguna, notifikasiUntukRole } = require("../utils/notifikasi");
+const { mulaiTugas, selesaikanTugas } = require("../utils/pengingat");
 const { UNITS_UMUM } = require("../constants/unitsUmum");
 const { KODE_P4M, cariByNama, cariPenerimaKepalaUnit } = require("../utils/unit");
 
@@ -242,12 +243,23 @@ async function distribusiLaporan(req, res) {
         [id_laporan, id_staf, id_kepala, unit, unitRow.id_unit, id_standar || null]
       );
       insertedIds.push(result.insertId);
+
+      // ⏰ Pengingat: Kepala Unit (unit ini) wajib menanggapi laporan
+      await mulaiTugas(conn, {
+        jenis: "kepala_rancangan",
+        id_laporan,
+        id_boxing: result.insertId,
+        id_unit: unitRow.id_unit,
+      });
     }
 
     await conn.query(
       `UPDATE laporan_ketidaksesuaian SET status = 'diproses' WHERE id_laporan = ?`,
       [id_laporan]
     );
+
+    // ⏰ Pengingat: Staf P4M sudah memproses laporan Civitas -> pengingat berhenti
+    await selesaikanTugas(conn, { jenis: "staf_distribusi", id_laporan, oleh: id_pengguna });
 
     await conn.commit();
 
@@ -406,7 +418,7 @@ async function setKeputusanBoxing(req, res) {
 
   try {
     const [rows] = await pool.query(
-      `SELECT b.id_boxing, b.id_laporan, b.status AS status_boxing, b.approval_staf,
+      `SELECT b.id_boxing, b.id_laporan, b.id_unit, b.status AS status_boxing, b.approval_staf,
               r.status_review, r.id_rancangan
        FROM boxing_ketidaksesuaian b
        LEFT JOIN rancangan_tindakan r ON r.id_boxing = b.id_boxing
@@ -441,6 +453,12 @@ async function setKeputusanBoxing(req, res) {
 
       await conn.query(`DELETE FROM pelaksanaan_tindakan WHERE id_boxing = ?`, [id_boxing]);
       await conn.query(`UPDATE laporan_ketidaksesuaian SET status = 'diproses' WHERE id_laporan = ?`, [row.id_laporan]);
+
+      // ⏰ Pengingat: laporan dibuka kembali ke Unit -> tugas lama ditutup,
+      // hitungan Kepala Unit mulai dari awal (pengingat ke-1 lagi).
+      await selesaikanTugas(conn, { id_boxing, oleh: req.user?.id ?? null, catatan: "Laporan dibuka kembali ke Unit" });
+      await mulaiTugas(conn, { jenis: "kepala_rancangan", id_laporan: row.id_laporan, id_boxing, id_unit: row.id_unit });
+
       await conn.commit();
     } catch (txErr) {
       await conn.rollback();
@@ -1137,7 +1155,7 @@ async function setApprovalStaf(req, res) {
 
   try {
     const [rows] = await pool.query(
-      `SELECT b.id_boxing, b.id_laporan, b.status AS status_boxing,
+      `SELECT b.id_boxing, b.id_laporan, b.id_unit, b.status AS status_boxing,
               r.status_review
        FROM boxing_ketidaksesuaian b
        LEFT JOIN rancangan_tindakan r ON r.id_boxing = b.id_boxing
@@ -1187,6 +1205,18 @@ async function setApprovalStaf(req, res) {
         `UPDATE laporan_ketidaksesuaian SET status = 'diproses' WHERE id_laporan = ?`,
         [row.id_laporan]
       );
+    }
+
+    // ⏰ Pengingat: Staf P4M sudah menilai -> pengingat penilaian berhenti.
+    // Kalau ditolak, bola kembali ke Kepala Unit (revisi Laporan Hasil) -> mulai lagi.
+    await selesaikanTugas(pool, { jenis: "staf_penilaian", id_boxing, oleh: req.user?.id ?? null });
+    if (approval === "ditolak") {
+      await mulaiTugas(pool, {
+        jenis: "kepala_pelaksanaan",
+        id_laporan: row.id_laporan,
+        id_boxing,
+        id_unit: row.id_unit,
+      });
     }
 
     notifKepalaUnitBoxing(id_boxing, {

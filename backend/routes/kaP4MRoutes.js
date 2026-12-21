@@ -5,6 +5,7 @@ const { authMiddleware, roleMiddleware } = require("../middleware/authMiddleware
 const { pool } = require("../config/db");
 const { notifikasiUntukPengguna } = require("../utils/notifikasi");
 const { cariPenerimaKepalaUnit } = require("../utils/unit");
+const { mulaiTugas, selesaikanTugas } = require("../utils/pengingat");
 
 router.use(authMiddleware);
 router.use(roleMiddleware("ka_p4m"));
@@ -160,6 +161,20 @@ router.patch("/keputusan", async (req, res) => {
       `UPDATE laporan_ketidaksesuaian SET status = 'diproses' WHERE id_laporan = ?`,
       [row.id_laporan]
     );
+
+    // ⏰ Pengingat: Ka P4M sudah memutuskan -> pengingatnya berhenti; sekarang
+    // Kepala Unit wajib mengisi Laporan Hasil (mulai hitung untuk Kepala Unit).
+    await selesaikanTugas(conn, {
+      jenis: ["ka_keputusan", "staf_penilaian"],
+      id_boxing: row.id_boxing,
+      oleh: req.user?.id ?? null,
+    });
+    await mulaiTugas(conn, {
+      jenis: "kepala_pelaksanaan",
+      id_laporan: row.id_laporan,
+      id_boxing: row.id_boxing,
+      id_unit: row.id_unit,
+    });
 
     await conn.commit();
 

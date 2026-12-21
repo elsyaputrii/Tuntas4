@@ -26,6 +26,7 @@
 
 const { pool } = require("../config/db");
 const { notifikasiUntukRole } = require("../utils/notifikasi");
+const { mulaiTugas, selesaikanTugas } = require("../utils/pengingat");
 
 // ✅ FIX: akun Ka P4M otomatis dianggap Kepala Unit P4M TANPA butuh baris
 // `kepala_unit` khusus. Sebelumnya fungsi ini mencari
@@ -235,6 +236,12 @@ async function submitRancangan(req, res) {
       [id_boxing],
     );
 
+    // ⏰ Pengingat: Kepala Unit sudah menanggapi -> pengingat berhenti;
+    // sekarang giliran Ka P4M memutuskan (mulai hitung untuk Ka P4M).
+    const id_laporan_rancangan = boxingRows[0].id_laporan;
+    await selesaikanTugas(pool, { jenis: "kepala_rancangan", id_boxing, oleh: req.user?.id ?? null });
+    await mulaiTugas(pool, { jenis: "ka_keputusan", id_laporan: id_laporan_rancangan, id_boxing, id_unit: kepala.id_unit });
+
     notifikasiUntukRole("ka_p4m", {
       judul: "Rancangan Tindakan Perlu Ditinjau",
       pesan: `Kepala unit ${kepala.unit} mengirim rancangan tindakan yang perlu tinjauan Anda (ditindaklanjuti atau tidak).`,
@@ -412,6 +419,11 @@ async function submitPelaksanaan(req, res) {
       `UPDATE laporan_ketidaksesuaian SET status = 'diproses' WHERE id_laporan = ?`,
       [id_laporan],
     );
+
+    // ⏰ Pengingat: Kepala Unit sudah mengisi Laporan Hasil -> pengingat berhenti;
+    // sekarang giliran Staf P4M menilai.
+    await selesaikanTugas(pool, { jenis: "kepala_pelaksanaan", id_boxing, oleh: req.user?.id ?? null });
+    await mulaiTugas(pool, { jenis: "staf_penilaian", id_laporan, id_boxing, id_unit: kepala.id_unit });
 
     notifikasiUntukRole("staf_p4m", {
       judul: "Hasil Tindak Lanjut Perlu Dinilai",

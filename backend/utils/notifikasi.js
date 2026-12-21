@@ -16,8 +16,18 @@
 const nodemailer = require("nodemailer");
 const { pool } = require("../config/db");
 
+// SMTP: default Gmail (EMAIL_USER + App Password). Untuk SMTP lain (mis. server
+// email kampus) isi SMTP_HOST, SMTP_PORT, SMTP_SECURE di .env.
+const konfigSmtp = process.env.SMTP_HOST
+  ? {
+      host: process.env.SMTP_HOST,
+      port: Number(process.env.SMTP_PORT) || 587,
+      secure: process.env.SMTP_SECURE === "true", // true untuk port 465
+    }
+  : { service: "gmail" };
+
 const transporter = nodemailer.createTransport({
-  service: "gmail",
+  ...konfigSmtp,
   pool: true,
   maxConnections: 3,
   maxMessages: 100,
@@ -118,7 +128,12 @@ async function kirimEmail(to, judul, pesan, link) {
     from: `"TUNTAS4 - P4M Polibatam" <${process.env.EMAIL_USER}>`,
     to,
     subject,
-    html: `
+    html: buatHtmlEmail(judul, pesan, url),
+  });
+}
+
+function buatHtmlEmail(judul, pesan, url) {
+  return `
         <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto;">
           <h2 style="color: #18253d;">${judul}</h2>
           <p style="font-size: 14px; color: #333;">${pesan}</p>
@@ -131,8 +146,39 @@ async function kirimEmail(to, judul, pesan, link) {
             Email ini dikirim otomatis oleh sistem TUNTAS4, mohon tidak dibalas.
           </p>
         </div>
-      `,
-  });
+      `;
+}
+
+// ============================================================
+// KIRIM EMAIL DENGAN HASIL (dipakai Pengingat Otomatis)
+// Beda dengan kirimEmail(): satu kali percobaan, TIDAK ada retry internal
+// (retry diatur penjadwal pengingat), dan mengembalikan hasilnya supaya bisa
+// dicatat ke tabel pengingat_log. Tidak pernah melempar error.
+// Mengembalikan { status: "terkirim" | "dilewati" | "gagal", error? }
+// ============================================================
+async function kirimEmailTercatat({ to, judul, pesan, link }) {
+  if (!to) return { status: "dilewati", error: "Alamat email penerima kosong." };
+
+  let subject = judul;
+  if (EMAIL_TEST_MODE) {
+    if (!EMAIL_ALLOWLIST.includes(String(to).trim().toLowerCase())) {
+      return { status: "dilewati", error: "EMAIL_TEST_MODE: penerima tidak ada di EMAIL_ALLOWLIST." };
+    }
+    subject = `[UJI COBA] ${judul}`;
+  }
+
+  const url = link ? `${FRONTEND_URL}${link.startsWith("/") ? link : "/" + link}` : null;
+  try {
+    await transporter.sendMail({
+      from: `"TUNTAS4 - P4M Polibatam" <${process.env.EMAIL_USER}>`,
+      to,
+      subject,
+      html: buatHtmlEmail(judul, pesan, url),
+    });
+    return { status: "terkirim" };
+  } catch (error) {
+    return { status: "gagal", error: String(error.message || error).slice(0, 500) };
+  }
 }
 
 // ============================================================
@@ -207,4 +253,5 @@ async function notifikasiUntukRole(role, { judul, pesan, jenis, link }) {
 module.exports = {
   notifikasiUntukPengguna,
   notifikasiUntukRole,
+  kirimEmailTercatat,
 };

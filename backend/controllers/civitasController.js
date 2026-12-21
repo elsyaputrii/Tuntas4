@@ -3,6 +3,7 @@
 
 const { pool } = require("../config/db");
 const { notifikasiUntukRole } = require("../utils/notifikasi");
+const { mulaiTugas } = require("../utils/pengingat");
 const { generateUniqueKodeLaporan } = require("../utils/kodeLaporan");
 
 console.log("🔥 CIVITAS CONTROLLER VERSI BARU TERLOAD");
@@ -74,6 +75,9 @@ async function kirimLaporan(req, res) {
     );
 
     const id_laporan = result.insertId;
+
+    // ⏰ Pengingat: Staf P4M wajib memproses (mendistribusikan) laporan ini
+    await mulaiTugas(pool, { jenis: "staf_distribusi", id_laporan });
 
     // Kasih tau semua akun staf_p4m ada laporan baru masuk (in-app + email)
     notifikasiUntukRole("staf_p4m", {

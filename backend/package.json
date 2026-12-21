@@ -8,7 +8,8 @@
     "dev": "nodemon server.js",
     "seed:kepala-unit": "node scripts/seedKepalaUnitUmum.js",
     "migrate:alur-v2": "node scripts/migrateAlurV2.js",
-    "migrate:kode-laporan": "node scripts/migrateKodeLaporan.js"
+    "migrate:kode-laporan": "node scripts/migrateKodeLaporan.js",
+    "migrate:pengingat": "node scripts/migratePengingat.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
