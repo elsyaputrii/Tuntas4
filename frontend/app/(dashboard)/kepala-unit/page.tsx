@@ -18,10 +18,13 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { kepalaUnitApi } from "@/lib/api";
+import OverdueModal, { hitungOverdue } from "@/components/shared/OverdueModal";
 
 // ✅ Definisikan tipe data
 interface LaporanItem {
   id: string;
+  kode_laporan?: string;
+  nama_unit?: string;
   id_boxing?: string;
   isi_laporan?: string;
   status: string;
@@ -52,6 +55,7 @@ interface StatusDataItem {
 export default function DashboardKepalaUnitPage() {
   const [dataLaporan, setDataLaporan] = useState<LaporanItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showOverdue, setShowOverdue] = useState(false);
   const [unitSaya, setUnitSaya] = useState('');
 
   const [chartData, setChartData] = useState<ChartDataItem[]>([
@@ -169,21 +173,14 @@ export default function DashboardKepalaUnitPage() {
     fetchData();
   }, []);
 
-  // Batas waktu (SLA) sebelum laporan yang belum selesai dianggap "Overdue".
-  const SLA_HARI = 7;
+  // Daftar laporan overdue (batas hari SLA diatur di components/shared/OverdueModal.tsx).
+  const overdueList = hitungOverdue(dataLaporan, (i) => i.status === "Close");
 
   const stats = {
     total: dataLaporan.length,
     diproses: dataLaporan.filter((i) => i.status !== "Close").length,
     selesai: dataLaporan.filter((i) => i.status === "Close").length,
-    overdue: dataLaporan.filter((i) => {
-      if (i.status === "Close") return false;
-      if (!i.tanggal_submit) return false;
-      const tanggalMasuk = new Date(i.tanggal_submit).getTime();
-      if (isNaN(tanggalMasuk)) return false;
-      const hariBerjalan = (Date.now() - tanggalMasuk) / (1000 * 60 * 60 * 24);
-      return hariBerjalan > SLA_HARI;
-    }).length,
+    overdue: overdueList.length,
   };
 
   if (loading) {
@@ -231,11 +228,18 @@ export default function DashboardKepalaUnitPage() {
           </div>
         </div>
 
-        <div className="bg-linear-to-br from-red-500 to-red-600 rounded-2xl p-5 text-white shadow-lg hover:shadow-xl transition-all duration-300 hover:-translate-y-1">
+        <div
+          className="bg-linear-to-br from-red-500 to-red-600 rounded-2xl p-5 text-white shadow-lg cursor-pointer hover:shadow-xl transition-all duration-300 hover:-translate-y-1" role="button"
+          tabIndex={0}
+          onClick={() => setShowOverdue(true)}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setShowOverdue(true); } }}
+          title="Klik untuk melihat daftar laporan overdue"
+        >
           <div className="flex justify-between items-start">
             <div>
               <p className="text-red-100 text-sm">Overdue</p>
               <p className="text-3xl font-bold mt-2">{stats.overdue}</p>
+              <p className="text-red-100 text-xs mt-1 underline">Lihat daftar</p>
             </div>
             <div className="bg-white/20 p-3 rounded-2xl"><AlertCircle size={24} /></div>
           </div>
@@ -358,6 +362,8 @@ export default function DashboardKepalaUnitPage() {
           </div>
         </div>
       </div>
+
+      <OverdueModal open={showOverdue} onClose={() => setShowOverdue(false)} items={overdueList} />
     </>
   );
 }

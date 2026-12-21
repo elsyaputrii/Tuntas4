@@ -24,6 +24,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { stafApi } from "@/lib/api";
+import OverdueModal, { hitungOverdue } from "@/components/shared/OverdueModal";
 
 // ✅ FIX react-hooks/exhaustive-deps: dipindah jadi konstanta statis di luar
 // komponen (bukan dibaca dari state `chartData`) supaya fetchData tidak
@@ -37,6 +38,7 @@ export default function DashboardStaff() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [dataLaporan, setDataLaporan] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showOverdue, setShowOverdue] = useState(false);
 
   const [chartData, setChartData] = useState([
     { bulan: "Jan", total: 0, diproses: 0, selesai: 0 },
@@ -83,6 +85,7 @@ export default function DashboardStaff() {
       const dataMasuk = (masuk.data || []).map((row: any) => ({
         id: `l-${row.id_laporan}`,
         id_laporan: row.id_laporan,
+        kode_laporan: row.kode_laporan,
         isi_laporan: row.deskripsi,
         penyebab: null,
         rencana_tindak_lanjut: null,
@@ -95,6 +98,8 @@ export default function DashboardStaff() {
       const dataProses = (proses.data || []).map((row: any) => ({
         id: `b-${row.id_boxing}`,
         id_laporan: row.id_laporan,
+        kode_laporan: row.kode_laporan,
+        nama_unit: row.nama_unit,
         isi_laporan: row.isi_laporan,
         penyebab: row.penyebab,
         rencana_tindak_lanjut: row.rencana_tindakan,
@@ -178,22 +183,10 @@ export default function DashboardStaff() {
 
   // Overdue = laporan yang BELUM selesai (baik masih di Laporan Masuk maupun sedang diproses)
   // dan umurnya sejak tanggal laporan masuk (created_at) sudah lewat SLA di bawah.
-  // Batas waktu (SLA) sebelum laporan yang belum selesai dianggap "Overdue".
-  // Ubah angka ini kalau ternyata aturan SLA di kampus beda.
-  const SLA_HARI = 7;
-
-  const overdueCount = dataLaporan.filter((item) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const it = item as any;
-    if (it.status === "Close") return false; // sudah selesai, gak mungkin overdue
-    if (!it.tanggal_submit) return false;
-
-    const tanggalMasuk = new Date(it.tanggal_submit).getTime();
-    if (isNaN(tanggalMasuk)) return false;
-
-    const hariBerjalan = (Date.now() - tanggalMasuk) / (1000 * 60 * 60 * 24);
-    return hariBerjalan > SLA_HARI;
-  }).length;
+  // Daftar laporan overdue (batas hari SLA diatur di components/shared/OverdueModal.tsx).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const overdueList = hitungOverdue(dataLaporan as any[], (it) => it.status === "Close");
+  const overdueCount = overdueList.length;
 
   if (loading) {
     return (
@@ -230,9 +223,16 @@ export default function DashboardStaff() {
             <div className="bg-white/20 p-3 rounded-2xl"><CheckCircle2 size={24} /></div>
           </div>
         </div>
-        <div className="bg-linear-to-br from-red-500 to-red-600 rounded-2xl p-5 text-white shadow-lg">
+        <div
+          className="bg-linear-to-br from-red-500 to-red-600 rounded-2xl p-5 text-white shadow-lg cursor-pointer hover:shadow-xl transition-all duration-300 hover:-translate-y-1" role="button"
+          tabIndex={0}
+          onClick={() => setShowOverdue(true)}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setShowOverdue(true); } }}
+          title="Klik untuk melihat daftar laporan overdue"
+        >
           <div className="flex justify-between items-start">
-            <div><p className="text-red-100 text-sm">Overdue</p><p className="text-3xl font-bold mt-2">{overdueCount}</p></div>
+            <div><p className="text-red-100 text-sm">Overdue</p><p className="text-3xl font-bold mt-2">{overdueCount}</p>
+              <p className="text-red-100 text-xs mt-1 underline">Lihat daftar</p></div>
             <div className="bg-white/20 p-3 rounded-2xl"><Clock size={24} /></div>
           </div>
         </div>
@@ -295,6 +295,8 @@ export default function DashboardStaff() {
           </ResponsiveContainer>
         </div>
       </div>
+
+      <OverdueModal open={showOverdue} onClose={() => setShowOverdue(false)} items={overdueList} />
     </>
   );
 }

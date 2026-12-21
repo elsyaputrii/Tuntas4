@@ -26,6 +26,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { kaP4MApi } from "@/lib/api";
+import OverdueModal, { hitungOverdue } from "@/components/shared/OverdueModal";
 
 // Daftar nama bulan tetap — dipakai buat generate ulang chartData tanpa
 // perlu baca state chartData (biar gak kena warning exhaustive-deps &
@@ -36,6 +37,7 @@ export default function DashboardKaP4MPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [dataLaporan, setDataLaporan] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showOverdue, setShowOverdue] = useState(false);
 
   // Data untuk grafik
   const [chartData, setChartData] = useState([
@@ -132,6 +134,14 @@ export default function DashboardKaP4MPage() {
     menunggu: dataLaporan.filter((item) => item.status === "Review Ka-P4M").length,
   };
 
+  // Overdue bagi Ka P4M = usulan yang masih menunggu keputusannya (belum diputuskan)
+  // dan sudah lewat SLA sejak laporan masuk (batas hari SLA: components/shared/OverdueModal.tsx).
+  const overdueList = hitungOverdue(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    dataLaporan as any[],
+    (item) => item.status !== "Review Ka-P4M" || item.status_boxing === "selesai"
+  );
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-125">
@@ -182,6 +192,16 @@ export default function DashboardKaP4MPage() {
             <div>
               <p className="text-amber-100 text-sm">Menunggu Review</p>
               <p className="text-3xl font-bold mt-2">{stats.menunggu}</p>
+              {overdueList.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowOverdue(true)}
+                  className="mt-1 inline-block rounded-md bg-white px-2 py-0.5 text-xs font-bold text-red-600 hover:bg-red-50"
+                  title="Klik untuk melihat daftar laporan overdue"
+                >
+                  {overdueList.length} Overdue
+                </button>
+              )}
             </div>
             <div className="bg-white/20 p-3 rounded-2xl"><Clock size={24} /></div>
           </div>
@@ -276,6 +296,13 @@ export default function DashboardKaP4MPage() {
           </div>
         </div>
       </div>
+
+      <OverdueModal
+        open={showOverdue}
+        onClose={() => setShowOverdue(false)}
+        items={overdueList}
+        tautan={{ href: "/ka-p4m/proses-pengaduan", label: "Buka Proses Pengaduan" }}
+      />
     </>
   );
 }
