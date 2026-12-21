@@ -82,6 +82,7 @@ export default function DashboardStaff() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const dataMasuk = (masuk.data || []).map((row: any) => ({
         id: `l-${row.id_laporan}`,
+        id_laporan: row.id_laporan,
         isi_laporan: row.deskripsi,
         penyebab: null,
         rencana_tindak_lanjut: null,
@@ -93,6 +94,7 @@ export default function DashboardStaff() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const dataProses = (proses.data || []).map((row: any) => ({
         id: `b-${row.id_boxing}`,
+        id_laporan: row.id_laporan,
         isi_laporan: row.isi_laporan,
         penyebab: row.penyebab,
         rencana_tindak_lanjut: row.rencana_tindakan,
@@ -101,7 +103,17 @@ export default function DashboardStaff() {
         tanggal_submit: row.created_at,
       }));
 
-      const data = [...dataMasuk, ...dataProses];
+      // ✅ FIX: hitung per LAPORAN civitas (bukan per baris boxing) supaya sama dengan sheet
+      // "Rekapitulasi Ketidaksesuaian" di Excel. Kalau 1 laporan punya >1 boxing (mis. dilanjutkan
+      // lagi setelah selesai), status yang masih berjalan menang atas "Close".
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const perLaporan = new Map<number, any>();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      [...dataMasuk, ...dataProses].forEach((item: any) => {
+        const prev = perLaporan.get(item.id_laporan);
+        if (!prev || (prev.status === "Close" && item.status !== "Close")) perLaporan.set(item.id_laporan, item);
+      });
+      const data = [...perLaporan.values()];
       setDataLaporan(data);
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -158,9 +170,14 @@ export default function DashboardStaff() {
   }, [fetchData]);
 
   const totalLaporan = dataLaporan.length;
-  const prosesCount = dataLaporan.filter((item) => item.status !== "Close").length;
+  // Diproses = laporan yang SUDAH ditindaklanjuti tapi belum selesai (= "Open" di rekapitulasi).
+  // Laporan yang masih di menu "Laporan Masuk" (status "Diterima") dihitung terpisah → belumDiprosesCount.
+  const prosesCount = dataLaporan.filter((item) => item.status !== "Close" && item.status !== "Diterima").length;
+  const belumDiprosesCount = dataLaporan.filter((item) => item.status === "Diterima").length;
   const selesaiCount = dataLaporan.filter((item) => item.status === "Close").length;
 
+  // Overdue = laporan yang BELUM selesai (baik masih di Laporan Masuk maupun sedang diproses)
+  // dan umurnya sejak tanggal laporan masuk (created_at) sudah lewat SLA di bawah.
   // Batas waktu (SLA) sebelum laporan yang belum selesai dianggap "Overdue".
   // Ubah angka ini kalau ternyata aturan SLA di kampus beda.
   const SLA_HARI = 7;
@@ -195,7 +212,9 @@ export default function DashboardStaff() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <div className="bg-linear-to-br from-blue-500 to-blue-600 rounded-2xl p-5 text-white shadow-lg">
           <div className="flex justify-between items-start">
-            <div><p className="text-blue-100 text-sm">Total Laporan</p><p className="text-3xl font-bold mt-2">{totalLaporan}</p></div>
+            <div><p className="text-blue-100 text-sm">Total Laporan</p><p className="text-3xl font-bold mt-2">{totalLaporan}</p>
+              {belumDiprosesCount > 0 && <p className="inline-block bg-white text-red-600 text-sm font-bold mt-1 px-2 py-0.5 rounded-md">{belumDiprosesCount} Belum Diproses</p>}
+            </div>
             <div className="bg-white/20 p-3 rounded-2xl"><FileText size={24} /></div>
           </div>
         </div>

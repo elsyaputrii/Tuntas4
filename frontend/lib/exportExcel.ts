@@ -508,7 +508,7 @@ export async function exportExcel(
       cell.font = { name: "Arial", size: 10 };
       cell.alignment = { horizontal: "left", vertical: "middle" };
     };
-    ttd(DT + 4, "Batam, ______________/20__");
+    ttd(DT + 4, `Batam, ${tglExport}`);
     ttd(DT + 5, "Kepala P4M,");
     ttd(DT + 11, "____________________");
   }
