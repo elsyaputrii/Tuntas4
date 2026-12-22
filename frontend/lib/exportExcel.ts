@@ -6,6 +6,9 @@
 // Worksheet 3: Laporan Selesai
 // Worksheet 4+: Arsip per tahun
 //
+// ✅ Sheet laporan berupa tabel Excel biasa yang BISA DIEDIT: tiap sel berborder, tanggal
+//    berupa tanggal asli Excel (bisa diurutkan/difilter), No otomatis (rumus), kolom status
+//    punya pilihan dropdown, ada tombol filter, dan baris "Jumlah laporan" otomatis.
 // ✅ Setiap worksheet laporan mengikuti form resmi
 //    "No.BO.34.3.1-V7 Borang Pengelolaan Ketidaksesuaian dan Tindakan
 //    Perbaikan/Pencegahan" (logo + header borang, judul + TAHUN, tabel 11
@@ -71,6 +74,32 @@ interface BarisLaporan {
   lampiranAwal:  string | null; // foto dari pelapor → ditempel di bawah teks Uraian
   lampiranHasil: string | null; // foto hasil perbaikan → ditempel di bawah teks Hasil
   sortKey?:     number; // timestamp untuk pengurutan (BUKAN dari teks tanggal)
+  tglMasukDate?:  Date | null; // tanggal asli → sel Excel bertipe tanggal (bisa diedit/difilter)
+  tglPelaksDate?: Date | null;
+}
+
+// Format tanggal sel Excel: tampil mengikuti bahasa Excel pengguna (mis. "5 Desember 2026").
+const FORMAT_TGL = "d mmmm yyyy";
+
+// Pilihan dropdown kolom status (pengguna tetap boleh mengetik nilai lain).
+const PILIHAN_STATUS_REVIEW = ["Ditindaklanjuti", "Menunggu / Proses", "Menunggu Ka P4M", "Tidak Ditindaklanjuti"];
+const PILIHAN_STATUS        = ["Selesai", "Di Staf P4M", "Menunggu Unit", "Diproses", "Terdistribusi"];
+
+// Ubah teks tanggal (ISO / dd-mm-yyyy / "15 Juni 2026") jadi tanggal Excel.
+// Hasilnya tengah malam UTC pada tanggal LOKAL yang sama, supaya Excel tidak menggeser ke hari sebelumnya.
+function keTanggalExcel(nilai: string | null | undefined): Date | null {
+  if (!nilai) return null;
+  const teks = String(nilai).trim();
+  let tahun: number, bulan: number, hari: number;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(teks);
+  if (iso) {
+    tahun = +iso[1]; bulan = +iso[2] - 1; hari = +iso[3];
+  } else {
+    const d = /^\d{4}-\d{2}-\d{2}[T ]/.test(teks) ? new Date(teks) : parseTglArsip(teks);
+    if (!d || isNaN(d.getTime())) return null;
+    tahun = d.getFullYear(); bulan = d.getMonth(); hari = d.getDate();
+  }
+  return new Date(Date.UTC(tahun, bulan, hari));
 }
 
 // ─── Helper logo ───────────────────────────────────────────
@@ -154,6 +183,8 @@ function buatBaris(item: RekapItem | ProsesItem, no: number, isRekap: boolean): 
       statusReview: "Ditindaklanjuti",
       statusBoxing: "Selesai",
       tglMasuk:     fmtTgl(d.created_at ?? null),
+      tglMasukDate:  keTanggalExcel(d.created_at),
+      tglPelaksDate: keTanggalExcel(d.tanggal_pelaksanaan),
       lampiranAwal:  d.lampiran_laporan ?? null,
       lampiranHasil: d.lampiran_hasil ?? null,
       sortKey:      d.created_at ? new Date(d.created_at).getTime() : 0,
@@ -174,6 +205,8 @@ function buatBaris(item: RekapItem | ProsesItem, no: number, isRekap: boolean): 
     statusReview: "Menunggu / Proses",
     statusBoxing: labelStatusBoxing(p.status_boxing),
     tglMasuk:     fmtTgl(p.created_at ?? null),
+    tglMasukDate:  keTanggalExcel(p.created_at),
+    tglPelaksDate: keTanggalExcel(p.tanggal_pelaksanaan),
     lampiranAwal:  p.lampiran_laporan ?? null,
     lampiranHasil: p.lampiran_hasil ?? null,
     sortKey:      p.created_at ? new Date(p.created_at).getTime() : 0,
@@ -197,6 +230,8 @@ function buatBarisArsip(item: ArsipItem, no: number): BarisLaporan {
       : "—",
     statusBoxing: item.status_boxing ?? "—",
     tglMasuk:     item.tgl_masuk ?? "—",
+    tglMasukDate:  keTanggalExcel(item.tgl_masuk),
+    tglPelaksDate: keTanggalExcel(item.tgl_pelaksanaan),
     lampiranAwal:  item.lampiran_laporan ?? null,
     lampiranHasil: item.lampiran_hasil ?? null,
     sortKey:      parseTglArsip(item.tgl_masuk)?.getTime() ?? 0,
@@ -224,7 +259,7 @@ function tinggiBaris(nilai: string[]): number {
       .reduce((s, p) => s + Math.max(1, Math.ceil(p.length / perBaris)), 0);
     if (jml > maxBaris) maxBaris = jml;
   });
-  return Math.min(409, Math.max(20, maxBaris * 13 + 6));
+  return Math.min(409, Math.max(22, maxBaris * 14 + 8));
 }
 
 // ─── Fungsi utama export ────────────────────────────────────
@@ -307,7 +342,8 @@ export async function exportExcel(
   const judulCell = wsRingkasan.getCell("A1");
   judulCell.value     = "TUNTAS Polibatam — Ringkasan Rekapitulasi Ketidaksesuaian";
   judulCell.font      = { bold: true, size: 13, name: "Arial", color: { argb: ABU_TUA } };
-  judulCell.alignment = { horizontal: "center" };
+  judulCell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+  wsRingkasan.getRow(1).height = 36;
 
   const daftarTahunArsip = [...new Set(arsipData.map((a) => a.tahun))].sort((a, b) => b - a);
 
@@ -321,21 +357,32 @@ export async function exportExcel(
 
   wsRingkasan.addRow([]);
 
-  const pct = (n: number) => (totalSemua > 0 ? `${((n / totalSemua) * 100).toFixed(1)}%` : "—");
-  const statistik: [string, number, string, string][] = [
-    ["Ditindaklanjuti",     jumlahDitindaklanjuti, pct(jumlahDitindaklanjuti), "FFD1FAE5"],
-    ["Menunggu / Proses",   jumlahMenunggu,        pct(jumlahMenunggu),        KUNING_BG ],
-    ["Belum Diproses (Laporan Masuk)", jumlahBelumDiproses, pct(jumlahBelumDiproses), "FFFEE2E2"],
-    ["Total Semua Laporan", totalSemua,            pct(totalSemua),            ABU_MUDA  ],
+  const statistik: [string, number, string][] = [
+    ["Ditindaklanjuti",     jumlahDitindaklanjuti, "FFD1FAE5"],
+    ["Menunggu / Proses",   jumlahMenunggu,        KUNING_BG ],
+    ["Belum Diproses (Laporan Masuk)", jumlahBelumDiproses, "FFFEE2E2"],
+    ["Total Semua Laporan", totalSemua,            ABU_MUDA  ],
   ];
 
   const headerRing = wsRingkasan.addRow(["Status", "Jumlah", "Persentase"]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   headerRing.eachCell((cell: any) => styleHeader(cell));
   wsRingkasan.getRow(headerRing.number).height = 22;
+  const barisTotalRing = headerRing.number + statistik.length; // baris "Total Semua Laporan"
 
-  statistik.forEach(([label, nilai, persen, warna]) => {
-    const row = wsRingkasan.addRow([label, nilai, persen]);
+  statistik.forEach(([label, nilai, warna], idx) => {
+    const row = wsRingkasan.addRow([label, nilai, null]);
+    const r = row.number;
+    // Total = jumlah 3 status di atasnya; Persentase = jumlah status ÷ total (rumus Excel, ikut berubah kalau angka diedit)
+    if (idx === statistik.length - 1) {
+      row.getCell(2).value = { formula: `SUM(B${headerRing.number + 1}:B${r - 1})`, result: nilai };
+    }
+    row.getCell(3).value = {
+      formula: `IF($B$${barisTotalRing}=0,0,B${r}/$B$${barisTotalRing})`,
+      result: totalSemua > 0 ? nilai / totalSemua : 0,
+    };
+    row.getCell(3).numFmt = "0.0%";
+
     row.getCell(1).font      = { name: "Arial", size: 10, bold: true };
     row.getCell(1).alignment = { vertical: "middle", wrapText: true };
     row.getCell(1).border    = semuaBorder();
@@ -351,6 +398,13 @@ export async function exportExcel(
     row.getCell(3).border    = semuaBorder();
     row.height = 22;
   });
+
+  wsRingkasan.addRow([]);
+  const barisCatatanRing = wsRingkasan.addRow(["Persentase = jumlah per status ÷ Total Semua Laporan × 100%"]);
+  wsRingkasan.mergeCells(`A${barisCatatanRing.number}:C${barisCatatanRing.number}`);
+  barisCatatanRing.getCell(1).font      = { name: "Arial", size: 9, italic: true, color: { argb: "FF6B7280" } };
+  barisCatatanRing.getCell(1).alignment = { wrapText: true, vertical: "top" };
+  barisCatatanRing.height = 18;
 
   wsRingkasan.getColumn(1).width = 34;
   wsRingkasan.getColumn(2).width = 12;
@@ -492,13 +546,68 @@ export async function exportExcel(
     });
     wsRek.getRow(DT).height = 24;
 
-    // Catatan cara hitung
-    wsRek.mergeCells(`A${DT + 2}:E${DT + 2}`);
-    const cat = wsRek.getCell(`A${DT + 2}`);
-    cat.value = "Open = sedang ditindaklanjuti/dalam proses · Close = sudah selesai · Tidak Ditindaklanjuti = belum diproses (masih di Laporan Masuk) · Persentase = Close ÷ jumlah pelaporan · Data dari laporan civitas (tidak termasuk arsip)";
+    // ── Cara perhitungan persentase (rumus hidup: ikut berubah kalau angka di atas diedit) ──
+    //   Jumlah Pelaporan = Open + Close + Tidak Ditindaklanjuti
+    //   Persentase (%)   = Close ÷ Jumlah Pelaporan × 100%
+    const RC = DT + 2;
+    wsRek.mergeCells(`A${RC}:E${RC}`);
+    const jdl = wsRek.getCell(`A${RC}`);
+    jdl.value = "CARA PERHITUNGAN PERSENTASE";
+    jdl.font = { bold: true, size: 10, name: "Arial" };
+    jdl.alignment = { horizontal: "left", vertical: "middle" };
+    wsRek.getRow(RC).height = 20;
+
+    ([
+      "Jumlah Pelaporan = Open + Close + Tidak Ditindaklanjuti",
+      "Persentase (%) = Close ÷ Jumlah Pelaporan × 100%",
+    ]).forEach((teks, i) => {
+      const rr = RC + 1 + i;
+      wsRek.mergeCells(`A${rr}:E${rr}`);
+      const c = wsRek.getCell(`A${rr}`);
+      c.value = teks;
+      c.font = { size: 10, name: "Arial" };
+      c.alignment = { horizontal: "left", vertical: "middle" };
+    });
+
+    const RH = RC + 3; // header tabel hitungan
+    ["Jenis", "Jumlah\nPelaporan", "Close", "Persentase", "Hitungan\n(Close ÷ Pelaporan)"].forEach((h, i) => {
+      const c = wsRek.getCell(RH, i + 1);
+      c.value = h;
+      styleHeader(c);
+    });
+    wsRek.getRow(RH).height = 30;
+
+    const barisHit = [...rekapJenis.map((b, i) => ({ r: D0 + i, label: b.label, tot: b.open + b.close + b.tidak, close: b.close })), { r: DT, label: "Total", tot: tAll, close: tC }];
+    barisHit.forEach((b, i) => {
+      const rr = RH + 1 + i;
+      const adaTotal = b.label === "Total";
+      const vals: (string | { formula: string; result: number | string })[] = [
+        adaTotal ? "Total" : { formula: `A${b.r}`, result: b.label },
+        { formula: `SUM(B${b.r}:D${b.r})`, result: b.tot },
+        { formula: `C${b.r}`, result: b.close },
+        { formula: `IF(B${rr}=0,0,C${rr}/B${rr})`, result: b.tot ? b.close / b.tot : 0 },
+        { formula: `C${rr}&" ÷ "&B${rr}`, result: `${b.close} ÷ ${b.tot}` },
+      ];
+      vals.forEach((v, c) => {
+        const cell = wsRek.getCell(rr, c + 1);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        cell.value = v as any;
+        cell.font = { name: "Times New Roman", size: 11, bold: adaTotal };
+        cell.border = semuaBorder();
+        if (adaTotal) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: KUNING } };
+        cell.alignment = c === 0 ? { horizontal: "left", vertical: "middle" } : { horizontal: "center", vertical: "middle" };
+        if (c === 3) cell.numFmt = "0.0%";
+      });
+      wsRek.getRow(rr).height = 22;
+    });
+    const akhirHit = RH + barisHit.length;
+
+    wsRek.mergeCells(`A${akhirHit + 2}:E${akhirHit + 2}`);
+    const cat = wsRek.getCell(`A${akhirHit + 2}`);
+    cat.value = "Open = sedang ditindaklanjuti/dalam proses · Close = sudah selesai · Tidak Ditindaklanjuti = belum diproses (masih di Laporan Masuk) · Data dari laporan civitas (tidak termasuk arsip). Angka di tabel bisa diedit, persentase otomatis menyesuaikan.";
     cat.font = { italic: true, size: 9, name: "Arial", color: { argb: "FF6B7280" } };
     cat.alignment = { wrapText: true, vertical: "top" };
-    wsRek.getRow(DT + 2).height = 26;
+    wsRek.getRow(akhirHit + 2).height = 38;
 
     // Blok tanda tangan
     const ttd = (r: number, teks: string) => {
@@ -508,9 +617,9 @@ export async function exportExcel(
       cell.font = { name: "Arial", size: 10 };
       cell.alignment = { horizontal: "left", vertical: "middle" };
     };
-    ttd(DT + 4, `Batam, ${tglExport}`);
-    ttd(DT + 5, "Kepala P4M,");
-    ttd(DT + 11, "____________________");
+    ttd(akhirHit + 4, `Batam, ${tglExport}`);
+    ttd(akhirHit + 5, "Kepala P4M,");
+    ttd(akhirHit + 11, "____________________");
   }
 
   // ══════════════════════════════════════════════════════════
@@ -554,7 +663,7 @@ export async function exportExcel(
       margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 },
       printTitlesRow: `${BARIS_HEADER_TABEL}:${BARIS_HEADER_TABEL}`,
     };
-    ws.views = [{ showGridLines: false }];
+    ws.views = [{ showGridLines: true }]; // garis bantu Excel tampil, sel data juga berborder hitam
 
     // ── Header borang (baris 1–2): logo + nomor/judul borang + tanggal borang ──
     ws.getRow(1).height = 26;
@@ -619,7 +728,32 @@ export async function exportExcel(
         const nilai = KOLOM.map((k) => String(b[k.key] ?? ""));
         KOLOM.forEach((k, i) => {
           const cell = row.getCell(i + 1);
-          cell.value     = k.key === "no" ? b.no : nilai[i];
+          if (k.key === "no") {
+            // Nomor otomatis (rumus): tetap benar kalau baris ditambah / dihapus / diurutkan
+            cell.value = { formula: `ROW()-${BARIS_HEADER_TABEL}`, result: b.no };
+          } else if (k.key === "tglMasuk" || k.key === "tglPelaks") {
+            // Tanggal asli Excel (bisa diedit, diurutkan, difilter). Tidak ada tanggal → sel dikosongkan.
+            const tglAsli = k.key === "tglMasuk" ? b.tglMasukDate : b.tglPelaksDate;
+            const teks    = k.key === "tglMasuk" ? b.tglMasuk     : b.tglPelaks;
+            if (tglAsli) {
+              cell.value  = tglAsli;
+              cell.numFmt = FORMAT_TGL;
+            } else {
+              cell.value = teks && teks !== "—" ? teks : null; // teks bebas dari arsip dipertahankan
+            }
+          } else {
+            cell.value = nilai[i];
+          }
+          if (k.key === "statusReview" || k.key === "statusBoxing") {
+            // Dropdown pilihan status; mengetik nilai lain tetap diperbolehkan
+            const daftar = k.key === "statusReview" ? PILIHAN_STATUS_REVIEW : PILIHAN_STATUS;
+            cell.dataValidation = {
+              type: "list",
+              allowBlank: true,
+              formulae: [`"${daftar.join(",")}"`],
+              showErrorMessage: false,
+            };
+          }
           cell.font      = { name: "Arial", size: 10 };
           cell.border    = semuaBorder();
           cell.alignment = k.center
@@ -669,8 +803,33 @@ export async function exportExcel(
       barisTerakhir = BARIS_DATA_AWAL;
     }
 
+    // ── Tombol filter di header tabel + baris "Jumlah laporan" otomatis ──
+    let barisAkhirTabel = barisTerakhir;
+    if (baris.length > 0) {
+      ws.autoFilter = {
+        from: { row: BARIS_HEADER_TABEL, column: 1 },
+        to:   { row: barisTerakhir,      column: JUMLAH_KOLOM },
+      };
+
+      barisAkhirTabel = barisTerakhir + 1;
+      ws.mergeCells(barisAkhirTabel, 1, barisAkhirTabel, 3);
+      for (let c = 1; c <= JUMLAH_KOLOM; c++) {
+        const cell = ws.getCell(barisAkhirTabel, c);
+        cell.border = semuaBorder();
+        cell.fill   = { type: "pattern", pattern: "solid", fgColor: { argb: ABU_MUDA } };
+        cell.font   = { name: "Arial", size: 10, bold: true };
+      }
+      const labelJumlah = ws.getCell(barisAkhirTabel, 1);
+      labelJumlah.value     = "Jumlah laporan";
+      labelJumlah.alignment = { horizontal: "center", vertical: "middle" };
+      const nilaiJumlah = ws.getCell(barisAkhirTabel, 4);
+      nilaiJumlah.value = { formula: `COUNT(A${BARIS_DATA_AWAL}:A${barisTerakhir})`, result: baris.length };
+      nilaiJumlah.alignment = { horizontal: "left", vertical: "middle" };
+      ws.getRow(barisAkhirTabel).height = 22;
+    }
+
     // ── Blok tanda tangan Kepala P4M (sesuai template: dikosongkan untuk diisi/ditandatangani) ──
-    const barisTtd = barisTerakhir + 3;
+    const barisTtd = barisAkhirTabel + 3;
     const letakTtd = (r: number, teks: string) => {
       ws.mergeCells(r, IDX_TTD, r, JUMLAH_KOLOM);
       const cell = ws.getCell(r, IDX_TTD);
